@@ -1,5 +1,4 @@
-import prisma from "../../infrastructure/database/prisma";
-import { Prisma } from "@prisma/client";
+import { deliveryRepository as db } from './delivery.repository';
 import { logger } from "../../shared/utils/logger";
 
 export const deliveryService = {
@@ -13,7 +12,7 @@ export const deliveryService = {
     const dateObj = new Date(targetDate);
     dateObj.setHours(0, 0, 0, 0);
 
-    const targetSubscriptions = await prisma.subscriptions.findMany({
+    const targetSubscriptions = await db.subscriptions.findMany({
       where: {
         OR: [
           {
@@ -40,7 +39,7 @@ export const deliveryService = {
     for (const sub of targetSubscriptions) {
       if (!sub.users.is_active) continue;
       try {
-        await prisma.$transaction(async (tx) => {
+        await db.transaction(async (tx) => {
           const isBlockedByDebt =
             sub.tiffin_tracker && sub.tiffin_tracker.tiffins_due >= 2;
           const deliveryStatus = isBlockedByDebt
@@ -79,7 +78,7 @@ export const deliveryService = {
   },
 
   skipDelivery: async (deliveryId: string, customerId: string) => {
-    return await prisma.$transaction(async (tx) => {
+    return await db.transaction(async (tx) => {
       const delivery = await tx.deliveries.findUnique({
         where: { id: deliveryId },
         include: { subscriptions: true },
@@ -122,7 +121,7 @@ export const deliveryService = {
     slot: "LUNCH" | "DINNER",
   ) => {
     // Fetches deliveries grouped by date, slot, and delivery address logic
-    const deliveries = await prisma.deliveries.findMany({
+    const deliveries = await db.deliveries.findMany({
       where: {
         delivery_date: new Date(date),
         slot: slot,
@@ -153,7 +152,7 @@ export const deliveryService = {
     lat: number,
     lng: number,
   ) => {
-    return await prisma.$transaction(async (tx) => {
+    return await db.transaction(async (tx) => {
       const delivery = await tx.deliveries.findUnique({
         where: { id: deliveryId },
       });
@@ -205,7 +204,7 @@ export const deliveryService = {
     lng: number,
   ) => {
     // Pre-transaction validations (status updates persist even on failure)
-    const preDelivery = await prisma.deliveries.findUnique({
+    const preDelivery = await db.deliveries.findUnique({
       where: { id: deliveryId },
       include: { subscriptions: true },
     });
@@ -219,13 +218,13 @@ export const deliveryService = {
     if (mealCost == null) throw new Error("INVALID_PRICE_CONFIGURATION");
 
     // Tiffin debt check BEFORE transaction (so BLOCKED_TIFFIN_DEBT status persists)
-    const tracker = await prisma.tiffin_tracker.findUnique({
+    const tracker = await db.tiffin_tracker.findUnique({
       where: { subscription_id: preDelivery.subscription_id },
     });
     if (!tracker) throw new Error("DATA_INTEGRITY_ERROR");
 
     if (tracker.tiffins_due >= 2) {
-      await prisma.deliveries.update({
+      await db.deliveries.update({
         where: { id: deliveryId },
         data: { status: "BLOCKED_TIFFIN_DEBT" },
       });
@@ -233,14 +232,14 @@ export const deliveryService = {
     }
 
     // Wallet balance check
-    const wallet = await prisma.subscription_wallets.findUnique({
+    const wallet = await db.subscription_wallets.findUnique({
       where: { subscription_id: preDelivery.subscription_id },
     });
     if (!wallet) throw new Error("DATA_INTEGRITY_ERROR");
-    if (wallet.balance < mealCost) throw new Error("INSUFFICIENT_BALANCE");
+    if (Number(wallet.balance) < Number(mealCost)) throw new Error("INSUFFICIENT_BALANCE");
 
     // Tiffin box validation
-    const newTiffinBox = await prisma.tiffin_boxes.findUnique({
+    const newTiffinBox = await db.tiffin_boxes.findUnique({
       where: { id: tiffinBoxId },
     });
     if (!newTiffinBox) throw new Error("TIFFIN_NOT_FOUND");
@@ -248,14 +247,14 @@ export const deliveryService = {
       throw new Error("TIFFIN_ALREADY_WITH_CUSTOMER");
 
     if (returnedTiffinBoxId) {
-      const returnedTiffin = await prisma.tiffin_boxes.findUnique({
+      const returnedTiffin = await db.tiffin_boxes.findUnique({
         where: { id: returnedTiffinBoxId },
       });
       if (!returnedTiffin) throw new Error("RETURNED_TIFFIN_NOT_FOUND");
     }
 
     // Main transaction (only operations that must be atomic)
-    return await prisma.$transaction(async (tx) => {
+    return await db.transaction(async (tx) => {
       let newTiffinsDue = tracker.tiffins_due + 1;
       if (returnedTiffinBoxId) {
         newTiffinsDue -= 1;
@@ -350,7 +349,7 @@ export const deliveryService = {
 };
 
 export const resetDeliveredMeal = async (deliveryId: string) => {
-  const delivery = await prisma.deliveries.findUnique({
+  const delivery = await db.deliveries.findUnique({
     where: { id: deliveryId },
     include: {
       subscriptions: {
@@ -375,7 +374,7 @@ export const resetDeliveredMeal = async (deliveryId: string) => {
     throw new Error("INVALID_PRICE_CONFIGURATION");
   }
 
-  return await prisma.$transaction(async (tx) => {
+  return await db.transaction(async (tx) => {
     const resetResult = await tx.deliveries.updateMany({
       where: {
         id: deliveryId,
@@ -455,7 +454,7 @@ export const getAssignedDeliveriesForDriver = async (
   const nextDay = new Date(startOfDay);
   nextDay.setDate(nextDay.getDate() + 1);
 
-  const whereClause: Prisma.deliveriesWhereInput = {
+  const whereClause: Record<string, any> = {
     driver_id: driverId,
     delivery_date: {
       gte: startOfDay,
@@ -467,7 +466,7 @@ export const getAssignedDeliveriesForDriver = async (
     whereClause.slot = slot;
   }
 
-  const deliveries = await prisma.deliveries.findMany({
+  const deliveries = await db.deliveries.findMany({
     where: whereClause,
     select: {
       id: true,

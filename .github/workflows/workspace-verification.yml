@@ -43,3 +43,4 @@ jobs:
       - run: npm run lint
       - run: npm run db:migrate --workspace=@apnadabba/server
       - run: npm run db:verify --workspace=@apnadabba/server
+      - run: npm run db:integration --workspace=@apnadabba/server

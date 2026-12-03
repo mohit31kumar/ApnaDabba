@@ -1,9 +1,9 @@
-import prisma from '../../infrastructure/database/prisma';
+import { customerRepository as db } from './customer.repository';
 
 export const customerService = {
 
   getDeliveryBySubscriptionDateSlot: async (customerId: string, date: string, slot: 'LUNCH' | 'DINNER') => {
-    const subscription = await prisma.subscriptions.findFirst({
+    const subscription = await db.subscriptions.findFirst({
       where: {
         user_id: customerId,
         status: { in: ['ACTIVE', 'BUFFER'] },
@@ -16,7 +16,7 @@ export const customerService = {
     const dateObj = new Date(date);
     dateObj.setHours(0, 0, 0, 0);
 
-    const delivery = await prisma.deliveries.findFirst({
+    const delivery = await db.deliveries.findFirst({
       where: {
         subscription_id: subscription.id,
         delivery_date: dateObj,
@@ -41,7 +41,7 @@ export const customerService = {
     const todayEnd = new Date();
     todayEnd.setHours(23, 59, 59, 999);
 
-    const subscription = await prisma.subscriptions.findFirst({
+    const subscription = await db.subscriptions.findFirst({
       where: {
         user_id: customerId,
         status: { in: ['ACTIVE', 'BUFFER'] },
@@ -64,7 +64,7 @@ export const customerService = {
 
     const { subscription_wallets, ...subscriptionData } = subscription;
 
-    const todayDeliveries = await prisma.deliveries.findMany({
+    const todayDeliveries = await db.deliveries.findMany({
       where: {
         subscription_id: subscription.id,
         delivery_date: { gte: todayStart, lte: todayEnd },
@@ -72,7 +72,7 @@ export const customerService = {
       orderBy: { slot: 'asc' },
     });
 
-    const upcomingDeliveries = await prisma.deliveries.findMany({
+    const upcomingDeliveries = await db.deliveries.findMany({
       where: {
         subscription_id: subscription.id,
         delivery_date: { gt: todayEnd },

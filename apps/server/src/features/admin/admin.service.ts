@@ -1,5 +1,4 @@
-import { prisma } from "../../infrastructure/database/prisma";
-import { Prisma } from "@prisma/client";
+import { adminRepository as db } from './admin.repository';
 
 export const adminService = {
   // ==========================================
@@ -18,18 +17,18 @@ export const adminService = {
       blockedDeliveries,
       revenueResult,
     ] = await Promise.all([
-      prisma.users.count({ where: { role: "CUSTOMER" } }),
-      prisma.subscriptions.count({ where: { status: "ACTIVE" } }),
-      prisma.deliveries.count({
+      db.users.count({ where: { role: "CUSTOMER" } }),
+      db.subscriptions.count({ where: { status: "ACTIVE" } }),
+      db.deliveries.count({
         where: { delivery_date: { gte: todayStart, lte: todayEnd } },
       }),
-      prisma.deliveries.count({
+      db.deliveries.count({
         where: {
           status: "BLOCKED_TIFFIN_DEBT",
           delivery_date: { gte: todayStart, lte: todayEnd },
         },
       }),
-      prisma.wallet_transactions.aggregate({
+      db.wallet_transactions.aggregate({
         _sum: { amount: true },
         where: {
           transaction_type: "DEBIT",
@@ -57,7 +56,7 @@ export const adminService = {
     if (role) where.role = role;
 
     const [users, total] = await Promise.all([
-      prisma.users.findMany({
+      db.users.findMany({
         where,
         skip,
         take: limit,
@@ -72,14 +71,14 @@ export const adminService = {
         },
         orderBy: { created_at: "desc" },
       }),
-      prisma.users.count({ where }),
+      db.users.count({ where }),
     ]);
 
     return { users, total, page, limit };
   },
 
   getUserById: async (userId: string) => {
-    const user = await prisma.users.findUnique({
+    const user = await db.users.findUnique({
       where: { id: userId },
       select: {
         id: true,
@@ -96,7 +95,7 @@ export const adminService = {
   },
 
   updateUserStatus: async (userId: string, is_active: boolean) => {
-    return await prisma.users.update({
+    return await db.users.update({
       where: { id: userId },
       data: { is_active },
       select: { id: true, phone: true, is_active: true },
@@ -112,7 +111,7 @@ export const adminService = {
     if (status) where.status = status;
 
     const [subscriptions, total] = await Promise.all([
-      prisma.subscriptions.findMany({
+      db.subscriptions.findMany({
         where,
         skip,
         take: limit,
@@ -122,14 +121,14 @@ export const adminService = {
         },
         orderBy: { created_at: "desc" },
       }),
-      prisma.subscriptions.count({ where }),
+      db.subscriptions.count({ where }),
     ]);
 
     return { subscriptions, total, page, limit };
   },
 
   getSubscriptionById: async (subscriptionId: string) => {
-    const subscription = await prisma.subscriptions.findUnique({
+    const subscription = await db.subscriptions.findUnique({
       where: { id: subscriptionId },
       include: {
         users: {
@@ -146,7 +145,7 @@ export const adminService = {
   },
 
   updateSubscriptionStatus: async (subscriptionId: string, status: string) => {
-    return await prisma.subscriptions.update({
+    return await db.subscriptions.update({
       where: { id: subscriptionId },
       data: { status },
     });
@@ -172,7 +171,7 @@ export const adminService = {
     const skip = (page - 1) * safeLimit;
 
     const [data, total] = await Promise.all([
-      prisma.deliveries.findMany({
+      db.deliveries.findMany({
         where,
         include: {
           subscriptions: {
@@ -188,7 +187,7 @@ export const adminService = {
         skip,
         take: safeLimit,
       }),
-      prisma.deliveries.count({ where }),
+      db.deliveries.count({ where }),
     ]);
 
     return { data, total, page, limit: safeLimit };
@@ -198,7 +197,7 @@ export const adminService = {
   // WALLET MONITORING
   // ==========================================
   getWalletBySubscriptionId: async (subscriptionId: string) => {
-    const wallet = await prisma.subscription_wallets.findUnique({
+    const wallet = await db.subscription_wallets.findUnique({
       where: { subscription_id: subscriptionId },
     });
     if (!wallet) throw new Error("WALLET_NOT_FOUND");
@@ -213,19 +212,19 @@ export const adminService = {
     const skip = (page - 1) * limit;
 
     // First ensure wallet exists
-    const wallet = await prisma.subscription_wallets.findUnique({
+    const wallet = await db.subscription_wallets.findUnique({
       where: { subscription_id: subscriptionId },
     });
     if (!wallet) throw new Error("WALLET_NOT_FOUND");
 
     const [transactions, total] = await Promise.all([
-      prisma.wallet_transactions.findMany({
+      db.wallet_transactions.findMany({
         where: { subscription_wallet_id: wallet.id },
         skip,
         take: limit,
         orderBy: { created_at: "desc" },
       }),
-      prisma.wallet_transactions.count({
+      db.wallet_transactions.count({
         where: { subscription_wallet_id: wallet.id },
       }),
     ]);
@@ -237,7 +236,7 @@ export const adminService = {
   // TIFFIN TRACKING
   // ==========================================
   getTiffinDefaulters: async () => {
-    return await prisma.tiffin_tracker.findMany({
+    return await db.tiffin_tracker.findMany({
       where: { tiffins_due: { gte: 1 } },
       include: {
         subscriptions: {
@@ -261,7 +260,7 @@ export const adminService = {
 
     const [negativeWallets, blockedDeliveries] = await Promise.all([
       // Alert 1: Users with negative wallet balances
-      prisma.subscription_wallets.findMany({
+      db.subscription_wallets.findMany({
         where: { balance: { lt: 0 } },
         include: {
           subscriptions: {
@@ -271,7 +270,7 @@ export const adminService = {
       }),
 
       // Alert 2: Today's blocked deliveries
-      prisma.deliveries.findMany({
+      db.deliveries.findMany({
         where: {
           status: "BLOCKED_TIFFIN_DEBT",
           delivery_date: { gte: todayStart },

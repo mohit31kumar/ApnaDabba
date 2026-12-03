@@ -5,9 +5,10 @@ import { migrator } from './migrator';
 async function verify() {
   initializeModels();
   await sequelize.authenticate();
-  assert.equal(Object.keys(sequelize.models).length, 22);
+  const models = Object.values(sequelize.models).filter(model => model.getTableName() !== 'SequelizeMeta');
+  assert.equal(models.length, 22);
   assert.equal((await migrator.pending()).length, 0);
-  for (const model of Object.values(sequelize.models)) {
+  for (const model of models) {
     const columns = await sequelize.getQueryInterface().describeTable(model.getTableName() as string);
     assert.deepEqual(Object.keys(columns).sort(), Object.keys(model.getAttributes()).sort());
     await model.findOne();
