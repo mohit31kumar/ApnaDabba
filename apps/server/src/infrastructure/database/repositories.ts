@@ -70,11 +70,13 @@ function includes(model: ModelStatic<Model>, spec?: Query): Includeable[] | unde
     if (!selection || !model.associations[key]) return [];
     const child = selection === true ? {} : selection as Query;
     const target = model.associations[key].target as ModelStatic<Model>;
+    const nested = includes(target, child);
+    const selected = attributes(target, child);
     return [{
       association: key,
-      attributes: attributes(target, child),
-      include: includes(target, child),
       required: false,
+      ...(selected ? { attributes: selected } : {}),
+      ...(nested && nested.length ? { include: nested } : {}),
     }];
   });
 }
