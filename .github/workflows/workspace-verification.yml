@@ -33,6 +33,7 @@ jobs:
           node-version: '22'
       - name: Install dependencies
         run: |
+          rm -f package-lock.json
           npm install --package-lock-only --ignore-scripts
           npm ci
       - name: Upload workspace lockfile
@@ -74,7 +75,9 @@ jobs:
         with:
           node-version: '22'
       - name: Generate reproducible npm lockfile
-        run: npm install --package-lock-only --ignore-scripts
+        run: |
+          rm -f package-lock.json
+          npm install --package-lock-only --ignore-scripts
       - name: Verify clean workspace installation and builds
         run: |
           npm ci

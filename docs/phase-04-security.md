@@ -62,3 +62,5 @@ The CI database is disposable. Never run the fresh initial SQL migration against
 
 ## Dependency remediation
 The December 3, 2026 workspace audit reported critical Next.js and high Zod/PostCSS/Sharp advisories, plus moderate nodemon/minimatch and Sequelize/uuid advisories. Phase 04 upgrades Next.js to a patched 16.5 line, Zod to 4.6.7 or later, pins safe nodemon 3.1.11, and overrides Sequelize's transitive uuid to 11.1.1 or later. Full MySQL and API integration checks must pass after the dependency update. Do not downgrade Sequelize to obsolete 3.x in response to npm audit's suggested fix.
+
+Dependency verification: The shared workspace also imported Zod 3; it now uses Zod 4. The repository enforces patched UUID globally (the only runtime dependent package is Sequelize). CI recreates a fresh npm lockfile from the manifests to prevent orphaned package versions from persisting, tests it with npm ci, and commits the verified root lockfile.
