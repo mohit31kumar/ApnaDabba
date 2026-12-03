@@ -2,21 +2,24 @@ import app from './app';
 import { env } from './config/env';
 import { logger } from './shared/utils/logger';
 import initializeCronJobs from './jobs/index';
+import { initializeModels } from './infrastructure/database/models';
+import { sequelize } from './infrastructure/database/sequelize';
 
-const startServer = async () => {
+async function startServer(): Promise<void> {
   try {
-    // Initialize cron jobs
+    initializeModels();
+    await sequelize.authenticate();
     initializeCronJobs();
 
-    // Start server
     app.listen(env.PORT, () => {
       logger.info(`Server running on http://localhost:${env.PORT}`);
       logger.info(`Environment: ${env.NODE_ENV}`);
     });
   } catch (error) {
     logger.error('Failed to start server', error);
-    process.exit(1);
+    process.exitCode = 1;
+    await sequelize.close();
   }
-};
+}
 
-startServer();
+void startServer();
