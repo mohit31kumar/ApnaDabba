@@ -11,7 +11,8 @@
     "prisma:migrate": "prisma migrate dev",
     "typecheck": "prisma generate && tsc --noEmit",
     "db:migrate": "ts-node src/infrastructure/database/migrator.ts",
-    "db:verify": "ts-node src/infrastructure/database/verify.ts"
+    "db:verify": "ts-node src/infrastructure/database/verify.ts",
+    "db:integration": "ts-node src/infrastructure/database/integration.ts"
   },
   "keywords": [],
   "author": "",
