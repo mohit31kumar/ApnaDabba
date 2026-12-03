@@ -1,27 +1,42 @@
 # ApnaDabba
 
-Feature-based npm Workspaces/Turborepo monorepo for tiffin delivery. Transitional branch: refactor.
+Turborepo/npm workspaces monorepo for the ApnaDabba tiffin-delivery platform. `refactor` is the stabilization branch; production remains on `main`.
 
-## Setup
+## Implemented workspaces
 
-Node.js 22 and npm 10.9.2. Copy apps/server/.env.example to apps/server/.env and apps/legacy-web/.env.example to apps/legacy-web/.env.local. Use a disposable local MySQL database, never production credentials.
+- `apps/server` — Express 5 and TypeScript, MySQL, Sequelize 6, Umzug, feature-owned models/repositories
+- `apps/legacy-web` — Next.js 16 transitional frontend (to be replaced with React + Vite in Phase 05)
+- `packages/shared`, `packages/typescript-config`, `packages/eslint-config`
+
+## Local development
+
+Use Node.js 22, npm 10.9.2 and a **new disposable** MySQL 8 database. Copy `apps/server/.env.example` to `apps/server/.env` and set a strong local `JWT_SECRET` and `DATABASE_URL`. Never use production database credentials for development or tests.
 
 ```sh
-npm install
+npm ci
+npm run db:migrate --workspace=@apnadabba/server
+npm run db:verify --workspace=@apnadabba/server
 npm run build
 npm run typecheck
 npm run lint
 npm run dev
 ```
 
-The first install must generate the root package-lock.json; commit it before using npm ci. Prisma generation runs as part of the server build/typecheck. Apply migrations only to a disposable local database using `npm exec --workspace=@apnadabba/server -- prisma migrate deploy`. Health: http://localhost:5000/health; legacy web: http://localhost:3000.
+Server health check: `http://localhost:5000/health`; transitional Next.js frontend: `http://localhost:3000`.
 
-Run a single application: `npm run dev -- --filter=@apnadabba/server` or `npm run dev -- --filter=@apnadabba/legacy-web`. Test command is reserved for real test suites; none yet. Lint currently covers legacy web; backend lint rules will be introduced during stabilization.
+Run just the API with `npm run dev -- --filter=@apnadabba/server` or the web client with `npm run dev -- --filter=@apnadabba/legacy-web`.
+
+**Database safety:** `db:migrate` initializes a fresh MySQL schema. It is not an upgrade strategy for a populated production database; do not run it against live data. Never use destructive Sequelize sync or force options.
+
+## Verification
+
+GitHub Actions tests the refactor with a disposable MySQL 8 service: workspace build, TS, ESLint, Umzug migration, 22-model column parity, integrated service flows, and HTTP/API smoke tests. The service and HTTP test runners require the `CI=true` guard and must never target production databases.
 
 ## Documentation
 
-- [Phase 02 architecture and verification](docs/phase-02-architecture.md)
-- [Target technology stack](docs/TECHSTACK.md)
+- [Phase 03 Sequelize migration and safety](docs/phase-03-migration.md)
+- [Phase 02 feature-based architecture](docs/phase-02-architecture.md)
+- [Official technology stack](docs/TECHSTACK.md)
 - [Business flows](docs/module-flows.md)
 - [Phase 01 baseline](docs/phase-01-baseline.md)
 - [Security remediation](docs/security-remediation.md)

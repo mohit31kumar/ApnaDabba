@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "db:migrate": "ts-node src/infrastructure/database/migrator.ts",
     "db:verify": "ts-node src/infrastructure/database/verify.ts",
-    "db:integration": "ts-node src/infrastructure/database/integration.ts"
+    "db:integration": "ts-node src/infrastructure/database/integration.ts",
+    "db:http": "ts-node src/infrastructure/database/http-smoke.ts"
   },
   "keywords": [],
   "author": "",

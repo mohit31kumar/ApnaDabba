@@ -23,12 +23,11 @@ When a module is assigned, Mohit will provide the flow requirements.
 Implementation assigned to: backend / frontend
 Orchestration by: tech-lead
 
---- DATABASE MIGRATION ---
-Migrated from PostgreSQL (Neon cloud) to MySQL (local MariaDB 11.8.6)
-- schema.prisma: provider changed to mysql, all type mappings updated
-- .env: DATABASE_URL updated to local MySQL
-- Fresh migration: 20260606143138_init
-- Status: Server verified running on local MySQL
+--- DATABASE MIGRATION (refactor, 2026-12-03) ---
+Phase 03: PostgreSQL > MySQL historical transition, then Prisma > Sequelize 6 + Umzug on refactor.
+All 22 models and existing foreign keys mapped. Fresh database migrations and service integration tested in GitHub Actions.
+Prisma generation and runtime removed. Live production database is NOT migrated; deploy only after a separate safe data migration plan.
+Details: docs/phase-03-migration.md
 
 --- BUG FIX STATUS (Updated) ---
 Phase 1 - Critical:    6/6 COMPLETE

@@ -46,6 +46,7 @@ jobs:
       - run: npm run db:migrate --workspace=@apnadabba/server
       - run: npm run db:verify --workspace=@apnadabba/server
       - run: npm run db:integration --workspace=@apnadabba/server
+      - run: npm run db:http --workspace=@apnadabba/server
 
   lockfile:
     needs: baseline
