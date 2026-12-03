@@ -1,4 +1,4 @@
-import { database as db } from '../../infrastructure/database/repositories';
+import { deliveryRepository as db } from './delivery.repository';
 import { logger } from "../../shared/utils/logger";
 
 export const deliveryService = {

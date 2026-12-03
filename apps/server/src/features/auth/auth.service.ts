@@ -1,4 +1,4 @@
-import { database as db } from '../../infrastructure/database/repositories';
+import { authRepository as db } from './auth.repository';
 import bcrypt from 'bcryptjs';
 import { tokenUtils } from '../../shared/utils/token.utils';
 

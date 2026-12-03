@@ -1,4 +1,4 @@
-import { database as db } from '../../infrastructure/database/repositories';
+import { customerRepository as db } from './customer.repository';
 
 export const customerService = {
 

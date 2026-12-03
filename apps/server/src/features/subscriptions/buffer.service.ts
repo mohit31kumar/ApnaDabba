@@ -1,4 +1,4 @@
-import { database as db } from '../../infrastructure/database/repositories';
+import { bufferRepository as db } from './buffer.repository';
 
 export const bufferService = {
   

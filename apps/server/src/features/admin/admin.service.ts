@@ -1,4 +1,4 @@
-import { database as db } from '../../infrastructure/database/repositories';
+import { adminRepository as db } from './admin.repository';
 
 export const adminService = {
   // ==========================================

@@ -1,4 +1,4 @@
-import { database as db } from '../../infrastructure/database/repositories';
+import { subscriptionRepository as db } from './subscription.repository';
 
 export const subscriptionService = {
   
