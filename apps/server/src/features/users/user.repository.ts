@@ -29,8 +29,10 @@ export const userRepository = {
   },
   async updateStatus(id: string, is_active: boolean, transaction: Transaction) {
     initializeModels();
-    const [count] = await Users.update({ is_active }, { where: { id }, transaction });
-    if (count === 0) throw new Error('USER_NOT_FOUND');
-    return { id, is_active };
+    const user = await Users.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!user) throw new Error('USER_NOT_FOUND');
+    user.is_active = is_active;
+    await user.save({ transaction });
+    return { id: user.id, phone: user.phone, is_active: user.is_active };
   },
 };

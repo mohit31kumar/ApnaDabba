@@ -1,4 +1,5 @@
 import { adminRepository as db } from './admin.repository';
+import { userService } from '../users/user.service';
 
 export const adminService = {
   // ==========================================
@@ -94,13 +95,8 @@ export const adminService = {
     return user;
   },
 
-  updateUserStatus: async (userId: string, is_active: boolean) => {
-    return await db.users.update({
-      where: { id: userId },
-      data: { is_active },
-      select: { id: true, phone: true, is_active: true },
-    });
-  },
+  updateUserStatus: (userId: string, is_active: boolean, adminId: string) =>
+    userService.updateUserStatus(userId, is_active, adminId),
 
   // ==========================================
   // SUBSCRIPTION MANAGEMENT

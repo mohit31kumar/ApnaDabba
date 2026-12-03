@@ -62,7 +62,11 @@ export const updateUserStatus = async (req: Request, res: Response): Promise<voi
       return;
     }
 
-    const updated = await adminService.updateUserStatus(id, is_active);
+    if (id === req.user.id && !is_active) {
+      res.status(403).json({ success: false, error: 'FORBIDDEN', message: 'Cannot disable your own admin account.' });
+      return;
+    }
+    const updated = await adminService.updateUserStatus(id, is_active, req.user.id);
     res.status(200).json({ success: true, message: 'User status updated.', data: updated });
   } catch (error: any) {
     res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Failed to update user.' });
