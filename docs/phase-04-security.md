@@ -1,7 +1,7 @@
 # Phase 04 — Backend Security, Authorization, and API Stabilization
 
 ## Scope and verification
-This phase targets the **Express/TypeScript API** in the `refactor` branch. No production deployment, live database migration, or `main` branch change is authorized. GitHub Actions runs the workspace build/typecheck/lint, fresh MySQL+Umzug migration, model parity, real service integration tests, and HTTP contract/security smoke tests. A server dependency vulnerability audit is also required.
+This phase targets the **Express/TypeScript API** in the `refactor` branch. No production deployment, live database migration, or `main` branch change is authorized. GitHub Actions runs the workspace build/typecheck/lint, fresh MySQL+Umzug migration, model parity, real service integration tests, and HTTP contract/security smoke tests. Both server and whole-workspace dependency vulnerability audits are enforced.
 
 ## Authentication and sessions
 - JWT access tokens: HS256 only, 15-minute expiry, fixed issuer and audience, explicit `token_use=access` and session UUID `sid`. Production requires a random JWT_SECRET >=32 UTF-8 bytes.
@@ -50,6 +50,7 @@ npm run db:verify --workspace=@apnadabba/server
 CI=true npm run db:integration --workspace=@apnadabba/server
 CI=true npm run db:http --workspace=@apnadabba/server
 npm audit --omit=dev --audit-level=high --workspace=@apnadabba/server
+npm audit --audit-level=moderate
 ```
 The CI database is disposable. Never run the fresh initial SQL migration against an existing production database. Release still requires explicit non-destructive data migration/baselining, backup and rollback plans, staging end-to-end tests with the frontend, env and CORS setup, and credential rotation from historical committed secrets. `main` and Render production remain unchanged.
 
@@ -58,3 +59,6 @@ The CI database is disposable. Never run the fresh initial SQL migration against
 - There is not yet a frontend HttpOnly-cookie migration; full browser session hardening belongs with the frontend replacement.
 - Legacy APIs have no versioned OpenAPI specification yet; consumers should validate API contracts against CI smoke tests until it is introduced.
 - Production live database upgrade and secrets rotation are operational gates, not authorized by this phase.
+
+## Dependency remediation
+The December 3, 2026 workspace audit reported critical Next.js and high Zod/PostCSS/Sharp advisories, plus moderate nodemon/minimatch and Sequelize/uuid advisories. Phase 04 upgrades Next.js to a patched 16.5 line, Zod to 4.6.7 or later, pins safe nodemon 3.1.11, and overrides Sequelize's transitive uuid to 11.1.1 or later. Full MySQL and API integration checks must pass after the dependency update. Do not downgrade Sequelize to obsolete 3.x in response to npm audit's suggested fix.

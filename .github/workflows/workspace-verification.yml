@@ -50,6 +50,8 @@ jobs:
       - run: npm run db:http --workspace=@apnadabba/server
       - name: Audit production backend dependencies
         run: npm audit --omit=dev --audit-level=high --workspace=@apnadabba/server
+      - name: Enforce workspace dependency audit (moderate+)
+        run: npm audit --audit-level=moderate
       - name: Report full workspace dependency alerts
         run: |
           npm audit --json > workspace-audit.json || true

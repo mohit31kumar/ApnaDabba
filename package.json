@@ -22,5 +22,10 @@
   "devDependencies": {
     "turbo": "^2.5.0",
     "prettier": "^3.5.0"
+  },
+  "overrides": {
+    "sequelize": {
+      "uuid": "^11.1.1"
+    }
   }
 }
