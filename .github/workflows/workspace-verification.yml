@@ -9,6 +9,17 @@ jobs:
   baseline:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root
+          MYSQL_DATABASE: apnadabba_ci
+          MYSQL_USER: ci
+          MYSQL_PASSWORD: ci
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=10s --health-timeout=5s --health-retries=10
     env:
       DATABASE_URL: mysql://ci:ci@127.0.0.1:3306/apnadabba_ci
       JWT_SECRET: ci-only-not-a-production-secret
@@ -30,3 +41,5 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm run lint
+      - run: npm run db:migrate --workspace=@apnadabba/server
+      - run: npm run db:verify --workspace=@apnadabba/server

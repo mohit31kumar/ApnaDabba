@@ -9,7 +9,9 @@
     "start": "node dist/server.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "typecheck": "prisma generate && tsc --noEmit"
+    "typecheck": "prisma generate && tsc --noEmit",
+    "db:migrate": "ts-node src/infrastructure/database/migrator.ts",
+    "db:verify": "ts-node src/infrastructure/database/verify.ts"
   },
   "keywords": [],
   "author": "",
@@ -25,7 +27,10 @@
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.3",
     "node-cron": "^4.2.1",
-    "prisma": "^5.22.0"
+    "prisma": "^5.22.0",
+    "sequelize": "^6.37.7",
+    "mysql2": "^3.14.0",
+    "umzug": "^3.8.2"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
