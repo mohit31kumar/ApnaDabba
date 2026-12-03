@@ -1,10 +1,10 @@
+import { database as db } from '../../infrastructure/database/repositories';
 import bcrypt from 'bcryptjs';
-import prisma from '../../infrastructure/database/prisma';
 import { tokenUtils } from '../../shared/utils/token.utils';
 
 export const authService = {
   register: async (phone: string, password: string, first_name: string, last_name: string) => {
-    const existingUser = await prisma.users.findUnique({
+    const existingUser = await db.users.findUnique({
       where: { phone }
     });
 
@@ -15,7 +15,7 @@ export const authService = {
     const salt = await bcrypt.genSalt(10);
     const password_hash = await bcrypt.hash(password, salt);
 
-    const user = await prisma.users.create({
+    const user = await db.users.create({
       data: {
         phone,
         role: 'CUSTOMER',
@@ -42,7 +42,7 @@ export const authService = {
     const refreshTokenExpiry = new Date();
     refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + 7);
 
-    await prisma.refresh_tokens.create({
+    await db.refresh_tokens.create({
       data: {
         user_id: user.id,
         token_hash: hashedRefreshToken,
@@ -70,7 +70,7 @@ export const authService = {
   },
 
   loginWithPassword: async (phone: string, password: string) => {
-    const user = await prisma.users.findUnique({
+    const user = await db.users.findUnique({
       where: { phone }
     });
 
@@ -97,7 +97,7 @@ export const authService = {
     const refreshTokenExpiry = new Date();
     refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + 7);
 
-    await prisma.refresh_tokens.create({
+    await db.refresh_tokens.create({
       data: {
         user_id: user.id,
         token_hash: hashedRefreshToken,
@@ -127,7 +127,7 @@ export const authService = {
   rotateRefreshToken: async (rawRefreshToken: string) => {
     const hashedToken = tokenUtils.hashRefreshToken(rawRefreshToken);
 
-    const existingToken = await prisma.refresh_tokens.findUnique({
+    const existingToken = await db.refresh_tokens.findUnique({
       where: { token_hash: hashedToken },
       include: { users: true }
     });
@@ -156,7 +156,7 @@ export const authService = {
     const newExpiry = new Date();
     newExpiry.setDate(newExpiry.getDate() + 7);
 
-    await prisma.$transaction(async (tx) => {
+    await db.transaction(async (tx) => {
       // Re-check user active status inside transaction
       const user = await tx.users.findUnique({
         where: { id: existingToken.user_id },
@@ -199,7 +199,7 @@ export const authService = {
   logout: async (userId: string, rawRefreshToken: string): Promise<void> => {
     const hashedToken = tokenUtils.hashRefreshToken(rawRefreshToken);
 
-    const tokenRecord = await prisma.refresh_tokens.findUnique({
+    const tokenRecord = await db.refresh_tokens.findUnique({
       where: { token_hash: hashedToken }
     });
 
@@ -211,14 +211,14 @@ export const authService = {
       throw new Error('TOKEN_ALREADY_REVOKED');
     }
 
-    await prisma.refresh_tokens.update({
+    await db.refresh_tokens.update({
       where: { id: tokenRecord.id },
       data: { revoked: true }
     });
   },
 
   logoutAll: async (userId: string): Promise<void> => {
-    await prisma.refresh_tokens.updateMany({
+    await db.refresh_tokens.updateMany({
       where: { 
         user_id: userId,
         revoked: false 

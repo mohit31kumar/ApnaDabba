@@ -1,4 +1,4 @@
-import prisma from '../../infrastructure/database/prisma';
+import { database as db } from '../../infrastructure/database/repositories';
 
 export const bufferService = {
   
@@ -10,7 +10,7 @@ export const bufferService = {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const eligibleSubscriptions = await prisma.subscriptions.findMany({
+    const eligibleSubscriptions = await db.subscriptions.findMany({
       where: {
         status: 'ACTIVE',
         end_date: { lt: today }
@@ -20,7 +20,7 @@ export const bufferService = {
     let transitionedCount = 0;
 
     for (const sub of eligibleSubscriptions) {
-      await prisma.$transaction(async (tx) => {
+      await db.transaction(async (tx) => {
         // Re-read subscription inside transaction to get fresh skipped_meal_pool
         const freshSub = await tx.subscriptions.findUnique({
           where: { id: sub.id },
@@ -64,7 +64,7 @@ export const bufferService = {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const expiredSubscriptions = await prisma.subscriptions.findMany({
+    const expiredSubscriptions = await db.subscriptions.findMany({
       where: {
         status: 'BUFFER',
         buffer_expiry_date: { lt: today }
@@ -74,7 +74,7 @@ export const bufferService = {
     let expiredCount = 0;
 
     for (const sub of expiredSubscriptions) {
-      await prisma.$transaction(async (tx) => {
+      await db.transaction(async (tx) => {
         
         await tx.subscriptions.update({
           where: { id: sub.id },

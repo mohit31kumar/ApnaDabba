@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import prisma from '../../infrastructure/database/prisma';
+import { database as db } from '../../infrastructure/database/repositories';
 import { validators } from '../utils/validators';
 
 /**
@@ -40,7 +40,7 @@ export const requireRole = (...allowedRoles: string[]) => {
  * Ensures the requesting user owns the requested resource.
  * ADMIN automatically bypasses this check.
  * 
- * @param model - The Prisma model name (e.g., 'subscriptions', 'deliveries')
+ * @param model - The Sequelize repository name (e.g., 'subscriptions', 'deliveries')
  * @param idParam - The URL parameter key containing the resource ID (e.g., 'id')
  * @param ownerPath - The object path to the user ID (e.g., 'user_id' or 'subscription.user_id')
  */
@@ -66,7 +66,7 @@ export const requireOwnership = (model: string, idParam: string = 'id', ownerPat
         return;
       }
 
-      // [AUDIT FIX] Prevent Prisma P2023 Error by validating UUID before querying
+      // [AUDIT FIX] Reject invalid UUIDs by validating UUID before querying
       if (!validators.isUUID(resourceId)) {
         res.status(400).json({
           success: false,
@@ -76,9 +76,9 @@ export const requireOwnership = (model: string, idParam: string = 'id', ownerPat
         return;
       }
 
-      const delegate = (prisma as any)[model];
+      const delegate = (db as any)[model];
       if (!delegate) {
-        throw new Error(`Prisma model '${model}' does not exist.`);
+        throw new Error(`Sequelize repository '${model}' does not exist.`);
       }
 
       // [AUDIT FIX] Dynamically include relations if the ownerPath is nested (e.g., 'subscription.user_id')

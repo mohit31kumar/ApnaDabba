@@ -1,5 +1,4 @@
-import prisma from '../../infrastructure/database/prisma';
-import { Prisma } from '@prisma/client';
+import { database as db } from '../../infrastructure/database/repositories';
 
 export const subscriptionService = {
   
@@ -12,7 +11,7 @@ export const subscriptionService = {
     skip_limit: number;
     buffer_days: number;
   }, adminId: string) => {
-    return await prisma.$transaction(async (tx) => {
+    return await db.transaction(async (tx) => {
       const existingPlan = await tx.plan_configs.findUnique({
         where: { plan_code: data.plan_code }
       });
@@ -38,7 +37,7 @@ export const subscriptionService = {
   },
 
   getAllActivePlans: async () => {
-    return await prisma.plan_configs.findMany({
+    return await db.plan_configs.findMany({
       where: { is_active: true },
       orderBy: { price_per_meal: 'asc' }
     });
@@ -60,7 +59,7 @@ export const subscriptionService = {
     }
 
     // Check for overlapping subscriptions
-    const existingOverlap = await prisma.subscriptions.findFirst({
+    const existingOverlap = await db.subscriptions.findFirst({
       where: {
         user_id: userId,
         status: { in: ['ACTIVE', 'BUFFER'] },
@@ -72,7 +71,7 @@ export const subscriptionService = {
       throw new Error('OVERLAPPING_SUBSCRIPTION');
     }
 
-    return await prisma.$transaction(async (tx) => {
+    return await db.transaction(async (tx) => {
       // 1. Validate User & Address
       const address = await tx.delivery_addresses.findFirst({
         where: { id: deliveryAddressId, user_id: userId, is_active: true }
@@ -99,7 +98,7 @@ export const subscriptionService = {
           buffer_meals_remaining: 0,
           
           price_per_meal_snapshot: plan.price_per_meal,
-          total_price_snapshot: new Prisma.Decimal(Number(plan.price_per_meal) * Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) * 2), 
+          total_price_snapshot: Number(Number(plan.price_per_meal) * Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) * 2), 
           security_deposit_snapshot: plan.security_deposit,
           skip_limit_snapshot: plan.skip_limit,
           buffer_days_snapshot: plan.buffer_days,
