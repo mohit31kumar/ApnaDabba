@@ -45,8 +45,8 @@ const codes: Record<string, [number, string]> = {
   DATA_INTEGRITY_ERROR: [409, 'Required associated record is missing.'],
   INVALID_PRICE_CONFIGURATION: [409, 'Invalid meal price configuration.'],
 };
-export function errorMiddleware(error: unknown, _req: Request, res: Response, _next: NextFunction): void {
-  if (res.headersSent) return;
+export function errorMiddleware(error: unknown, _req: Request, res: Response, next: NextFunction): void {
+  if (res.headersSent) { next(error); return; }
   if (error instanceof AppError) {
     res.status(error.statusCode).json({ success: false, error: error.code, message: error.message });
     return;
@@ -73,6 +73,6 @@ export function errorMiddleware(error: unknown, _req: Request, res: Response, _n
     res.status(status).json({ success: false, error: code, message });
     return;
   }
-  logger.error('Unhandled API error', error);
+  logger.error('Unhandled API error', { requestId: res.locals.requestId, error: error instanceof Error ? error.message : 'Unknown error' });
   res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Internal server error.' });
 }

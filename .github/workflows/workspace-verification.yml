@@ -48,6 +48,8 @@ jobs:
       - run: npm run db:verify --workspace=@apnadabba/server
       - run: npm run db:integration --workspace=@apnadabba/server
       - run: npm run db:http --workspace=@apnadabba/server
+      - name: Audit production backend dependencies
+        run: npm audit --omit=dev --audit-level=high --workspace=@apnadabba/server
 
   lockfile:
     needs: baseline

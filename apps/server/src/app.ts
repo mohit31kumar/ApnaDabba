@@ -1,4 +1,5 @@
 import express, { Request, Response } from 'express';
+import { randomUUID } from 'node:crypto';
 import cors from 'cors';
 import helmet from 'helmet';
 import routes from './routes';
@@ -9,6 +10,12 @@ import { errorMiddleware } from './shared/middlewares/error.middleware';
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', env.TRUST_PROXY);
+app.use((_req, res, next) => {
+  const requestId = randomUUID();
+  res.locals.requestId = requestId;
+  res.setHeader('X-Request-ID', requestId);
+  next();
+});
 app.use(helmet());
 const allowedOrigins = new Set<string>(env.CORS_ORIGINS);
 app.use(cors({
