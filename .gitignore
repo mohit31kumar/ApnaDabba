@@ -1,0 +1,29 @@
+# Dependencies and generated artifacts
+node_modules/
+.next/
+dist/
+build/
+out/
+coverage/
+.turbo/
+.cache/
+.expo/
+*.tsbuildinfo
+*.log
+# Secrets (examples only)
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+# Local AI/relay state
+.mimocode/
+relay-bridge/inboxes/
+opencode-relay.json
+opencode.json
