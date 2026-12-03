@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { formatApiError } from "@/shared/utils/errorHelper";
 import { api } from "@/lib/api";
 
 interface Delivery {
@@ -32,9 +33,9 @@ export default function DriverDashboardPage() {
       } else {
         throw new Error("Invalid response format from server");
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(
-        err.response?.data?.message || err.message || "Failed to fetch deliveries."
+        formatApiError(err).message || "Failed to fetch deliveries."
       );
     } finally {
       setIsLoading(false);
@@ -42,7 +43,8 @@ export default function DriverDashboardPage() {
   };
 
   useEffect(() => {
-    fetchDeliveries();
+    const timer = window.setTimeout(() => { void fetchDeliveries(); }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const handleMarkDelivered = async (id: string) => {
@@ -50,9 +52,9 @@ export default function DriverDashboardPage() {
     try {
       await api.post(`/api/v1/deliveries/${id}/mark-delivered`);
       await fetchDeliveries();
-    } catch (err: any) {
+    } catch (err: unknown) {
       alert(
-        err.response?.data?.message || err.message || "Failed to mark as delivered."
+        formatApiError(err).message || "Failed to mark as delivered."
       );
     } finally {
       setUpdatingId(null);
@@ -64,7 +66,7 @@ export default function DriverDashboardPage() {
       <header className="mb-6 border-b pb-4">
         <h1 className="text-2xl font-bold text-gray-900">Driver Dashboard</h1>
         <p className="text-gray-500 text-sm mt-1">
-          Today's Assigned Deliveries
+          Today&apos;s Assigned Deliveries
         </p>
       </header>
 

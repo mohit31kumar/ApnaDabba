@@ -8,8 +8,11 @@ export const ThemeToggle = () => {
   useEffect(() => {
     const stored = localStorage.getItem('theme');
     const preferred = stored === 'dark' || (!stored && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    setDark(preferred);
-    document.documentElement.classList.toggle('dark', preferred);
+    const timer = window.setTimeout(() => {
+      setDark(preferred);
+      document.documentElement.classList.toggle('dark', preferred);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const toggle = () => {

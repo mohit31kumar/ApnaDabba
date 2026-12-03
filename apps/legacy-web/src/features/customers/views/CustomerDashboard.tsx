@@ -73,7 +73,8 @@ export default function CustomerDashboard() {
   }, [setActiveSubscriptionId]);
 
   useEffect(() => {
-    fetchDashboard();
+    const timer = window.setTimeout(() => { void fetchDashboard(); }, 0);
+    return () => window.clearTimeout(timer);
   }, [fetchDashboard]);
 
   const formatDate = (dateString: string) => {

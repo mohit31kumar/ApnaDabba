@@ -8,20 +8,27 @@ export default function DeliverySchedulePage() {
   const { activeSubscriptionId } = useAuthStore();
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<'LUNCH' | 'DINNER' | null>(null);
-  const [deliveryCache, setDeliveryCache] = useState<Record<string, Delivery>>({});
+  const [deliveryCache, setDeliveryCache] = useState<Record<string, Delivery | null>>({});
   const [isFetchingDelivery, setIsFetchingDelivery] = useState<boolean>(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [skipError, setSkipError] = useState<string | null>(null);
   const [skipSuccess, setSkipSuccess] = useState<boolean>(false);
   const [retryTrigger, setRetryTrigger] = useState(0);
   const [isSkipping, setIsSkipping] = useState<boolean>(false);
+  const [now, setNow] = useState<number>(0);
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const initial = window.setTimeout(tick, 0);
+    const interval = window.setInterval(tick, 1000);
+    return () => { window.clearTimeout(initial); window.clearInterval(interval); };
+  }, []);
   const fetchedKeyRef = useRef<string | null>(null);
 
   // Separate effect for clearing skip messages (not dependent on deliveryCache)
   useEffect(() => {
     if (!selectedDate || !selectedSlot) return;
-    setSkipError(null);
-    setSkipSuccess(false);
+    const timer = window.setTimeout(() => { setSkipError(null); setSkipSuccess(false); }, 0);
+    return () => window.clearTimeout(timer);
   }, [selectedDate, selectedSlot]);
 
   // Separate effect for fetching delivery
@@ -30,7 +37,7 @@ export default function DeliverySchedulePage() {
 
     const key = `${selectedDate}_${selectedSlot}`;
 
-    if (deliveryCache[key]) return;
+    if (Object.prototype.hasOwnProperty.call(deliveryCache, key)) return;
     if (fetchedKeyRef.current === key) return;
 
     const fetchDelivery = async () => {
@@ -50,7 +57,7 @@ export default function DeliverySchedulePage() {
         if (message === 'NO_DELIVERY') {
           setDeliveryCache(prev => ({
             ...prev,
-            [key]: null as any,
+            [key]: null,
           }));
         } else {
           setFetchError(message);
@@ -60,8 +67,9 @@ export default function DeliverySchedulePage() {
       }
     };
 
-    fetchDelivery();
-  }, [selectedDate, selectedSlot, retryTrigger]);
+    const timer = window.setTimeout(() => { void fetchDelivery(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [selectedDate, selectedSlot, retryTrigger, deliveryCache]);
 
 
   // TODO: Replace with subscription.start_date and end_date
@@ -75,7 +83,7 @@ export default function DeliverySchedulePage() {
   
   const generateDateRange = (start: Date, end: Date) => {
     const dates = [];
-    let currentDate = new Date(start);
+    const currentDate = new Date(start);
     while (currentDate <= end) {
       dates.push(new Date(currentDate).toISOString().split('T')[0]);
       currentDate.setDate(currentDate.getDate() + 1);
@@ -89,7 +97,6 @@ export default function DeliverySchedulePage() {
   const delivery = deliveryCache[cacheKey];
 
   const isBeforeCutoff = (cutoffTime: string) => {
-    const now = Date.now();
     const cutoff = new Date(cutoffTime).getTime();
     return now < cutoff;
   };
@@ -97,7 +104,7 @@ export default function DeliverySchedulePage() {
  const handleSkipDelivery = async () => {
     if (!delivery || !cacheKey) return;
 
-    if (!isBeforeCutoff(delivery.cutoff_time)) {
+    if (Date.now() >= new Date(delivery.cutoff_time).getTime()) {
       setSkipError('Skip not allowed: past cutoff time');
       return;
     }

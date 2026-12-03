@@ -52,10 +52,6 @@ export default function LoginPage() {
         return;
       }
 
-      let resolvedSubscriptionId = null;
-
-    
-
       // [FIX] ISSUE 1, 2 & 3: Delegate subscription resolution to Customer Dashboard
       // Do not use admin APIs, manual headers, or client-side filtering here.
       

@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios';
 import { api } from '@/lib/api';
 
 export type Delivery = {
@@ -19,8 +20,8 @@ export const getDeliveryByDateSlot = async (date: string, slot: 'LUNCH' | 'DINNE
       throw new Error("Failed to fetch delivery");
     }
     return delivery;
-  } catch (error: any) {
-    if (error?.response?.status === 404) {
+  } catch (error: unknown) {
+    if (isAxiosError(error) && error.response?.status === 404) {
       throw new Error('NO_DELIVERY');
     }
     throw new Error('Failed to fetch delivery');
@@ -30,7 +31,7 @@ export const getDeliveryByDateSlot = async (date: string, slot: 'LUNCH' | 'DINNE
 export const skipDelivery = async (deliveryId: string): Promise<void> => {
   try {
     await api.post(`/api/v1/deliveries/${deliveryId}/skip`);
-  } catch (error) {
+  } catch {
     throw new Error('Failed to skip delivery');
   }
 };
