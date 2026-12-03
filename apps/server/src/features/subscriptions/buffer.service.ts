@@ -24,10 +24,11 @@ export const bufferService = {
         // Re-read subscription inside transaction to get fresh skipped_meal_pool
         const freshSub = await tx.subscriptions.findUnique({
           where: { id: sub.id },
+          lock: true,
           select: { status: true, end_date: true, buffer_days_snapshot: true, skipped_meal_pool: true },
         });
 
-        if (!freshSub || freshSub.status !== 'ACTIVE') return;
+        if (!freshSub || freshSub.status !== 'ACTIVE') return false;
 
         const expiryDate = new Date(freshSub.end_date);
         expiryDate.setDate(expiryDate.getDate() + freshSub.buffer_days_snapshot);
@@ -50,8 +51,9 @@ export const bufferService = {
             new_state: { status: 'BUFFER', meals_transferred: freshSub.skipped_meal_pool }
           }
         });
+        return true;
       });
-      transitionedCount++;
+      if (changed) transitionedCount++;
     }
 
     return transitionedCount;
@@ -74,8 +76,10 @@ export const bufferService = {
     let expiredCount = 0;
 
     for (const sub of expiredSubscriptions) {
-      await db.transaction(async (tx) => {
-        
+      const changed = await db.transaction(async (tx) => {
+        const fresh = await tx.subscriptions.findUnique({ where: { id: sub.id }, lock: true });
+        if (!fresh || fresh.status !== 'BUFFER' || !fresh.buffer_expiry_date || new Date(fresh.buffer_expiry_date) >= today) return false;
+
         await tx.subscriptions.update({
           where: { id: sub.id },
           data: {
@@ -98,11 +102,12 @@ export const bufferService = {
             entity_name: 'subscriptions',
             entity_id: sub.id,
             action: 'SYSTEM_BUFFER_EXPIRED',
-            new_state: { status: 'EXPIRED', meals_lost: sub.buffer_meals_remaining }
+            new_state: { status: 'EXPIRED', meals_lost: fresh.buffer_meals_remaining }
           }
         });
+        return true;
       });
-      expiredCount++;
+      if (changed) expiredCount++;
     }
 
     return expiredCount;

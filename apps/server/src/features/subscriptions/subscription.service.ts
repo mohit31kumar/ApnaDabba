@@ -1,4 +1,5 @@
 import { subscriptionRepository as db } from './subscription.repository';
+import { UniqueConstraintError } from 'sequelize';
 
 export const subscriptionService = {
   
@@ -11,6 +12,7 @@ export const subscriptionService = {
     skip_limit: number;
     buffer_days: number;
   }, adminId: string) => {
+    try {
     return await db.transaction(async (tx) => {
       const existingPlan = await tx.plan_configs.findUnique({
         where: { plan_code: data.plan_code }
@@ -34,6 +36,10 @@ export const subscriptionService = {
 
       return newPlan;
     });
+    } catch (error) {
+      if (error instanceof UniqueConstraintError) throw new Error('PLAN_CODE_EXISTS');
+      throw error;
+    }
   },
 
   getAllActivePlans: async () => {
@@ -58,20 +64,20 @@ export const subscriptionService = {
       throw new Error('INVALID_DATE_RANGE');
     }
 
-    // Check for overlapping subscriptions
-    const existingOverlap = await db.subscriptions.findFirst({
-      where: {
-        user_id: userId,
-        status: { in: ['ACTIVE', 'BUFFER'] },
-        start_date: { lt: end },
-        end_date: { gt: start },
-      },
-    });
-    if (existingOverlap) {
-      throw new Error('OVERLAPPING_SUBSCRIPTION');
-    }
-
+    // Serialize subscription creation per user. Overlap checks outside a transaction race.
     return await db.transaction(async (tx) => {
+      const user = await tx.users.findUnique({ where: { id: userId }, lock: true });
+      if (!user?.is_active || user.role !== 'CUSTOMER') throw new Error('FORBIDDEN');
+      const existingOverlap = await tx.subscriptions.findFirst({
+        where: {
+          user_id: userId,
+          status: { in: ['ACTIVE', 'BUFFER'] },
+          start_date: { lt: end },
+          end_date: { gt: start },
+        },
+      });
+      if (existingOverlap) throw new Error('OVERLAPPING_SUBSCRIPTION');
+
       // 1. Validate User & Address
       const address = await tx.delivery_addresses.findFirst({
         where: { id: deliveryAddressId, user_id: userId, is_active: true }
