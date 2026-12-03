@@ -1,0 +1,45 @@
+name: Workspace verification
+on:
+  push:
+    branches: [refactor]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root
+          MYSQL_DATABASE: apnadabba_ci
+          MYSQL_USER: ci
+          MYSQL_PASSWORD: ci
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=10s --health-timeout=5s --health-retries=10
+    env:
+      DATABASE_URL: mysql://ci:ci@127.0.0.1:3306/apnadabba_ci
+      JWT_SECRET: ci-only-not-a-production-secret
+      NEXT_PUBLIC_API_URL: http://localhost:5000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: |
+          if test -f package-lock.json; then npm ci; else npm install; fi
+      - name: Upload workspace lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-lockfile
+          path: package-lock.json
+          if-no-files-found: error
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run db:migrate --workspace=@apnadabba/server
+      - run: npm run db:verify --workspace=@apnadabba/server
