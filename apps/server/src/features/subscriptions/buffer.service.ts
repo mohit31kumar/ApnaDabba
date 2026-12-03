@@ -1,10 +1,9 @@
 import { bufferRepository as db } from './buffer.repository';
-
-function todayUTC(): string { return new Date().toISOString().slice(0, 10); }
+import { businessDate } from '../../shared/utils/business-time';
 
 export const bufferService = {
   async processBufferTransitions() {
-    const today = todayUTC();
+    const today = businessDate();
     const candidates = await db.subscriptions.findMany({ where: { status: 'ACTIVE', end_date: { lt: today } } });
     let count = 0;
     for (const candidate of candidates) {
@@ -31,7 +30,7 @@ export const bufferService = {
     return count;
   },
   async processBufferExpirations() {
-    const today = todayUTC();
+    const today = businessDate();
     const candidates = await db.subscriptions.findMany({ where: { status: 'BUFFER', buffer_expiry_date: { lt: today } } });
     let count = 0;
     for (const candidate of candidates) {

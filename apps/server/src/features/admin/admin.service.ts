@@ -1,15 +1,14 @@
 import { adminRepository as db } from './admin.repository';
 import { userService } from '../users/user.service';
+import { businessDate, businessDayWindow } from '../../shared/utils/business-time';
 
 export const adminService = {
   // ==========================================
   // DASHBOARD OVERVIEW
   // ==========================================
   getDashboardStats: async () => {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayEnd = new Date();
-    todayEnd.setHours(23, 59, 59, 999);
+    const today = businessDate();
+    const { start: todayStart, end: todayEnd } = businessDayWindow(today);
 
     const [
       totalUsers,
@@ -21,12 +20,12 @@ export const adminService = {
       db.users.count({ where: { role: "CUSTOMER" } }),
       db.subscriptions.count({ where: { status: "ACTIVE" } }),
       db.deliveries.count({
-        where: { delivery_date: { gte: todayStart, lte: todayEnd } },
+        where: { delivery_date: today },
       }),
       db.deliveries.count({
         where: {
           status: "BLOCKED_TIFFIN_DEBT",
-          delivery_date: { gte: todayStart, lte: todayEnd },
+          delivery_date: today,
         },
       }),
       db.wallet_transactions.aggregate({
@@ -34,7 +33,7 @@ export const adminService = {
         where: {
           transaction_type: "DEBIT",
           transaction_category: "MEAL_DEDUCTION",
-          created_at: { gte: todayStart, lte: todayEnd },
+          created_at: { gte: todayStart, lt: todayEnd },
         },
       }),
     ]);
@@ -158,14 +157,7 @@ export const adminService = {
   // ==========================================
   getDeliveries: async (date?: string, slot?: string, status?: string, page: number = 1, limit: number = 50) => {
     const where: any = {};
-    if (date) {
-      const targetDate = new Date(date);
-      const startOfDay = new Date(targetDate);
-      startOfDay.setHours(0, 0, 0, 0);
-      const endOfDay = new Date(targetDate);
-      endOfDay.setHours(23, 59, 59, 999);
-      where.delivery_date = { gte: startOfDay, lte: endOfDay };
-    }
+    if (date) where.delivery_date = date;
     if (slot) where.slot = slot;
     if (status) where.status = status;
 
@@ -257,8 +249,7 @@ export const adminService = {
   // ALERTS SYSTEM
   // ==========================================
   getSystemAlerts: async () => {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
+    const today = businessDate();
 
     const [negativeWallets, blockedDeliveries] = await Promise.all([
       // Alert 1: Users with negative wallet balances
@@ -275,7 +266,7 @@ export const adminService = {
       db.deliveries.findMany({
         where: {
           status: "BLOCKED_TIFFIN_DEBT",
-          delivery_date: { gte: todayStart },
+          delivery_date: { gte: today },
         },
         include: {
           subscriptions: {

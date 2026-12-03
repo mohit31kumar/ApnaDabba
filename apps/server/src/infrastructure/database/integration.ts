@@ -9,6 +9,7 @@ import { customerService } from '../../features/customers/customer.service';
 import { deliveryService, resetDeliveredMeal, getAssignedDeliveriesForDriver } from '../../features/deliveries/delivery.service';
 import { adminService } from '../../features/admin/admin.service';
 import { bufferService } from '../../features/subscriptions/buffer.service';
+import { addBusinessDays, businessDate, businessDateTime } from '../../shared/utils/business-time';
 
 async function test() {
   if (process.env.CI !== 'true') throw new Error('Integration tests require isolated CI database');
@@ -58,13 +59,11 @@ async function test() {
     user_id: registered.user.id, address_line_1: 'CI Test Street', city: 'Jaipur',
     pincode: '302001', is_active: true,
   } });
-  const tomorrow = new Date();
-  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
-  tomorrow.setUTCHours(0, 0, 0, 0);
-  const end = new Date(tomorrow);
-  end.setUTCDate(end.getUTCDate() + 5);
-  const date = tomorrow.toISOString().slice(0, 10);
-  const endDate = end.toISOString().slice(0, 10);
+  assert.equal(businessDate(new Date('2026-12-03T19:00:00.000Z')), '2026-12-04');
+  assert.equal(businessDateTime('2026-12-04', 10).toISOString(), '2026-12-04T04:30:00.000Z');
+  const date = addBusinessDays(businessDate(), 1);
+  const endDate = addBusinessDays(date, 5);
+  const tomorrow = new Date(date + 'T00:00:00.000Z');
 
   const subscription = await subscriptionService.subscribeUser({
     userId: registered.user.id, planConfigId: plan.id,

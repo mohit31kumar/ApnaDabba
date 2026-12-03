@@ -1,5 +1,6 @@
 import { deliveryRepository as db } from './delivery.repository';
 import { logger } from '../../shared/utils/logger';
+import { businessDateTime } from '../../shared/utils/business-time';
 
 type Slot = 'LUNCH' | 'DINNER';
 function parseDate(value: string): Date {
@@ -16,10 +17,9 @@ function isPending(status: string): boolean { return status === 'PENDING' || sta
 
 export const deliveryService = {
   async generateDeliveriesForSlot(targetDate: string, slot: Slot) {
-    const target = parseDate(targetDate);
+    parseDate(targetDate);
     if (slot !== 'LUNCH' && slot !== 'DINNER') throw new Error('INVALID_STATE');
-    const cutoffTime = new Date(target);
-    cutoffTime.setHours(slot === 'LUNCH' ? 10 : 16, 0, 0, 0);
+    const cutoffTime = businessDateTime(targetDate, slot === 'LUNCH' ? 10 : 16);
     const candidates = await db.subscriptions.findMany({ where: {
       OR: [
         { status: 'ACTIVE', start_date: { lte: targetDate }, end_date: { gte: targetDate } },

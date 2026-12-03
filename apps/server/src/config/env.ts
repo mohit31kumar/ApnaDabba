@@ -25,6 +25,10 @@ if (origins.some(origin => {
   } catch { return true; }
 })) throw new Error('CORS_ORIGIN must contain exact HTTP(S) origins; production requires HTTPS');
 
+const businessTimeZone = process.env.BUSINESS_TIME_ZONE?.trim() || 'Asia/Kolkata';
+try { new Intl.DateTimeFormat('en-GB', { timeZone: businessTimeZone }); }
+catch { throw new Error('BUSINESS_TIME_ZONE must be a valid IANA timezone'); }
+
 export const env = {
   PORT: port,
   NODE_ENV: nodeEnv,
@@ -34,4 +38,5 @@ export const env = {
   DATABASE_URL: required('DATABASE_URL'),
   CORS_ORIGINS: origins,
   TRUST_PROXY: nodeEnv === 'production' ? 1 : 0,
+  BUSINESS_TIME_ZONE: businessTimeZone,
 } as const;

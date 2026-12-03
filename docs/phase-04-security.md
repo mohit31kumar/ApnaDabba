@@ -29,12 +29,12 @@ This phase targets the **Express/TypeScript API** in the `refactor` branch. No p
 - Subscription creation serializes by user and checks overlap inside the locked transaction.
 - Delivery creation serializes buffer meal debits. Skip/delivery/failure and reset flows enforce state transitions under locks.
 - Handover locks the subscription, delivery, tiffin tracker, wallet and tiffin boxes; checks wallet funds and box ownership before debit. Replays and concurrent delivery attempts cannot double-charge or overdraft.
-- Buffer transition/expiration jobs re-check the locked row and are idempotent.
+- Buffer transition/expiration jobs re-check the locked row and are idempotent. Business dates and delivery cutoffs use an explicit IANA timezone (default `Asia/Kolkata`), independent of the hosting server's local timezone.
 - Wallet ledger entries and changes to account balance are written atomically. Buffer meals are consumed from prepaid skipped-meal pool, not debited again from the wallet.
 - Admin subscription status updates create an immutable audit record in the same transaction.
 
 ## Required environment
-`DATABASE_URL`, `JWT_SECRET`, `NODE_ENV`, `PORT`, `CORS_ORIGIN` (mandatory in production), optional `JWT_ISSUER` and `JWT_AUDIENCE`. Keep values in the deployment platform, never in Git. Production `CORS_ORIGIN` is comma-separated exact HTTPS origins. Native mobile requests without an `Origin` are allowed but must authenticate with a bearer token.
+`DATABASE_URL`, `JWT_SECRET`, `NODE_ENV`, `PORT`, `CORS_ORIGIN` (mandatory in production), optional `JWT_ISSUER`, `JWT_AUDIENCE`, and `BUSINESS_TIME_ZONE` (default `Asia/Kolkata`). Keep values in the deployment platform, never in Git. Production `CORS_ORIGIN` is comma-separated exact HTTPS origins. Native mobile requests without an `Origin` are allowed but must authenticate with a bearer token.
 
 ## Endpoint compatibility
 Existing v1 URLs and main success response shapes are retained. The authentication change intentionally requires all old sessions to re-login. Client applications must support `PASSWORD_CHANGE_REQUIRED`. Existing clients currently receive bearer and refresh tokens in JSON; this preserves legacy compatibility. Phase 05/06 must move sensitive web credentials out of browser localStorage and implement coordinated HttpOnly-cookie/CSRF or equivalent secure session flows. **Do not represent the web client as fully hardened until that is complete.**
