@@ -1,484 +1,233 @@
 import { deliveryRepository as db } from './delivery.repository';
-import { logger } from "../../shared/utils/logger";
+import { logger } from '../../shared/utils/logger';
+
+type Slot = 'LUNCH' | 'DINNER';
+function parseDate(value: string): Date {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error('INVALID_DATE');
+  const parsed = new Date(value + 'T00:00:00.000Z');
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) throw new Error('INVALID_DATE');
+  return parsed;
+}
+function activeFor(sub: any, date: string): boolean {
+  if (sub.status === 'ACTIVE') return sub.start_date <= date && sub.end_date >= date;
+  return sub.status === 'BUFFER' && sub.buffer_expiry_date >= date && sub.buffer_meals_remaining > 0;
+}
+function isPending(status: string): boolean { return status === 'PENDING' || status === 'DISPATCHED'; }
 
 export const deliveryService = {
-  // ==========================================
-  // SYSTEM / CUSTOMER ROUTES (From Previous Feature)
-  // ==========================================
-  generateDeliveriesForSlot: async (
-    targetDate: string,
-    slot: "LUNCH" | "DINNER",
-  ) => {
-    const dateObj = new Date(targetDate);
-    dateObj.setHours(0, 0, 0, 0);
-
-    const targetSubscriptions = await db.subscriptions.findMany({
-      where: {
-        OR: [
-          {
-            status: "ACTIVE",
-            start_date: { lte: dateObj },
-            end_date: { gte: dateObj },
-          },
-          {
-            status: "BUFFER",
-            buffer_expiry_date: { gte: dateObj },
-            buffer_meals_remaining: { gt: 0 },
-          },
-        ],
-      },
-      include: { users: { select: { is_active: true } }, tiffin_tracker: true },
-    });
-
+  async generateDeliveriesForSlot(targetDate: string, slot: Slot) {
+    const target = parseDate(targetDate);
+    if (slot !== 'LUNCH' && slot !== 'DINNER') throw new Error('INVALID_STATE');
+    const cutoffTime = new Date(target);
+    cutoffTime.setHours(slot === 'LUNCH' ? 10 : 16, 0, 0, 0);
+    const candidates = await db.subscriptions.findMany({ where: {
+      OR: [
+        { status: 'ACTIVE', start_date: { lte: targetDate }, end_date: { gte: targetDate } },
+        { status: 'BUFFER', buffer_expiry_date: { gte: targetDate }, buffer_meals_remaining: { gt: 0 } },
+      ],
+    } });
     let generatedCount = 0;
-    const errors: any[] = [];
-    const cutoffTime = new Date(dateObj);
-    if (slot === "LUNCH") cutoffTime.setHours(10, 0, 0, 0);
-    else cutoffTime.setHours(16, 0, 0, 0);
-
-    for (const sub of targetSubscriptions) {
-      if (!sub.users.is_active) continue;
+    const errors: { sub_id: string; error: string }[] = [];
+    for (const candidate of candidates) {
       try {
-        await db.transaction(async (tx) => {
-          const isBlockedByDebt =
-            sub.tiffin_tracker && sub.tiffin_tracker.tiffins_due >= 2;
-          const deliveryStatus = isBlockedByDebt
-            ? "BLOCKED_TIFFIN_DEBT"
-            : "PENDING";
-          const isBuffer = sub.status === "BUFFER";
-
-          await tx.deliveries.create({
-            data: {
-              subscription_id: sub.id,
-              delivery_date: dateObj,
-              slot: slot,
-              status: deliveryStatus,
-              cutoff_time: cutoffTime,
-              is_buffer_meal: isBuffer,
-            },
+        const created = await db.transaction(async tx => {
+          // Serialize slots and buffer balance for each subscription.
+          const sub = await tx.subscriptions.findUnique({ where: { id: candidate.id }, lock: true });
+          if (!sub || !activeFor(sub, targetDate)) return false;
+          const user = await tx.users.findUnique({ where: { id: sub.user_id }, select: { is_active: true } });
+          if (!user?.is_active) return false;
+          const tracker = await tx.tiffin_tracker.findUnique({ where: { subscription_id: sub.id } });
+          const isBuffer = sub.status === 'BUFFER';
+          await tx.deliveries.create({ data: {
+            subscription_id: sub.id, delivery_date: targetDate, slot,
+            status: tracker && tracker.tiffins_due >= 2 ? 'BLOCKED_TIFFIN_DEBT' : 'PENDING',
+            cutoff_time: cutoffTime, is_buffer_meal: isBuffer,
+          } });
+          if (isBuffer) await tx.subscriptions.update({
+            where: { id: sub.id }, data: { buffer_meals_remaining: { decrement: 1 } },
           });
-
-          if (isBuffer) {
-            await tx.subscriptions.update({
-              where: { id: sub.id },
-              data: { buffer_meals_remaining: { decrement: 1 } },
-            });
-          }
+          return true;
         });
-        generatedCount++;
-      } catch (err: any) {
-        if (err.code === "P2002") {
-          logger.warn('Delivery already exists for this subscription/date/slot', { subscription_id: sub.id, slot, date: targetDate });
+        if (created) generatedCount++;
+      } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+          logger.warn('Duplicate delivery skipped', { subscription: candidate.id, date: targetDate, slot });
         } else {
-          errors.push({ sub_id: sub.id, error: err.message });
+          errors.push({ sub_id: candidate.id, error: error instanceof Error ? error.message : 'UNKNOWN' });
         }
       }
     }
     return { generatedCount, errors };
   },
 
-  skipDelivery: async (deliveryId: string, customerId: string) => {
-    return await db.transaction(async (tx) => {
-      const delivery = await tx.deliveries.findUnique({
-        where: { id: deliveryId },
-        include: { subscriptions: true },
-      });
-
-      if (!delivery) throw new Error("DELIVERY_NOT_FOUND");
-      if (delivery.subscriptions.user_id !== customerId)
-        throw new Error("FORBIDDEN");
-      if (delivery.status !== "PENDING") throw new Error("INVALID_STATE");
-      if (delivery.is_buffer_meal) throw new Error("CANNOT_SKIP_BUFFER_MEAL");
-      if (new Date() >= delivery.cutoff_time)
-        throw new Error("CUTOFF_TIME_PASSED");
-      if (delivery.subscriptions.skip_balance <= 0)
-        throw new Error("NO_SKIPS_REMAINING");
-
-      const updatedDelivery = await tx.deliveries.update({
-        where: { id: deliveryId },
-        data: { status: "SKIPPED" },
-      });
-
-      await tx.subscriptions.update({
-        where: { id: delivery.subscription_id },
-        data: {
-          skip_balance: { decrement: 1 },
-          skipped_meal_pool: { increment: 1 },
-        },
-      });
-
-      return updatedDelivery;
+  async skipDelivery(deliveryId: string, customerId: string) {
+    return db.transaction(async tx => {
+      const reference = await tx.deliveries.findUnique({ where: { id: deliveryId } });
+      if (!reference) throw new Error('DELIVERY_NOT_FOUND');
+      // Lock parent before delivery to match all other subscription operations.
+      const sub = await tx.subscriptions.findUnique({ where: { id: reference.subscription_id }, lock: true });
+      if (!sub || sub.user_id !== customerId) throw new Error('FORBIDDEN');
+      const delivery = await tx.deliveries.findUnique({ where: { id: deliveryId }, lock: true });
+      if (!delivery || delivery.status !== 'PENDING') throw new Error('INVALID_STATE');
+      if (delivery.is_buffer_meal) throw new Error('CANNOT_SKIP_BUFFER_MEAL');
+      if (new Date().getTime() >= new Date(delivery.cutoff_time).getTime()) throw new Error('CUTOFF_TIME_PASSED');
+      if (sub.skip_balance <= 0) throw new Error('NO_SKIPS_REMAINING');
+      const [updated] = await Promise.all([
+        tx.deliveries.update({ where: { id: deliveryId }, data: { status: 'SKIPPED' } }),
+        tx.subscriptions.update({ where: { id: sub.id }, data: {
+          skip_balance: { decrement: 1 }, skipped_meal_pool: { increment: 1 },
+        } }),
+      ]);
+      return updated;
     });
   },
 
-  // ==========================================
-  // DRIVER FLOW ROUTES (New Features)
-  // ==========================================
-
-  getAssignedDeliveries: async (
-    driverId: string,
-    date: string,
-    slot: "LUNCH" | "DINNER",
-  ) => {
-    // Fetches deliveries grouped by date, slot, and delivery address logic
-    const deliveries = await db.deliveries.findMany({
-      where: {
-        delivery_date: new Date(date),
-        slot: slot,
-        status: { in: ["DISPATCHED", "PENDING"] }, // Drivers might see dispatched or pending ones
-      },
-      include: {
-        subscriptions: {
-          include: {
-            delivery_addresses: true,
-            users: {
-              select: { first_name: true, last_name: true, phone: true },
-            },
-          },
+  async getAssignedDeliveries(driverId: string, date: string, slot: Slot) {
+    parseDate(date);
+    return db.deliveries.findMany({
+      where: { driver_id: driverId, delivery_date: date, slot, status: { in: ['DISPATCHED', 'PENDING'] } },
+      include: { subscriptions: {
+        include: {
+          delivery_addresses: true,
+          users: { select: { first_name: true, last_name: true, phone: true } },
         },
-      },
-      orderBy: {
-        subscriptions: { delivery_address_id: "asc" }, // Groups by address
-      },
+      } },
+      orderBy: { subscriptions: { delivery_address_id: 'asc' } },
     });
-
-    return deliveries;
   },
 
-  markArrivedOrFailed: async (
-    deliveryId: string,
-    driverId: string,
-    status: "ARRIVED_AT_LOCATION" | "FAILED",
-    lat: number,
-    lng: number,
-  ) => {
-    return await db.transaction(async (tx) => {
-      const delivery = await tx.deliveries.findUnique({
-        where: { id: deliveryId },
-      });
-      if (!delivery) throw new Error("DELIVERY_NOT_FOUND");
-
-      // [FIX] ISSUE 5: Idempotency Protection
-      if (delivery.status === "DELIVERED") {
-        throw new Error("ALREADY_PROCESSED");
-      }
-
-      // [FIX] ISSUE 2: Delivery State Validation
-      if (delivery.status !== "PENDING" && delivery.status !== "DISPATCHED") {
-        throw new Error("INVALID_STATE");
-      }
-
-      // [FIX] ISSUE 4: Driver Ownership Check
-      if (!delivery.driver_id || delivery.driver_id !== driverId) throw new Error("FORBIDDEN");
-
-      await tx.route_logs.create({
-        data: {
-          delivery_boy_id: driverId,
-          delivery_id: deliveryId,
-          lat,
-          lng,
-          event:
-            status === "ARRIVED_AT_LOCATION"
-              ? "ARRIVED_AT_LOCATION"
-              : "DELIVERY_ATTEMPTED",
-        },
-      });
-
-      if (status === "FAILED") {
-        return await tx.deliveries.update({
-          where: { id: deliveryId },
-          data: { status: "FAILED" },
-        });
-      }
-
+  async markArrivedOrFailed(deliveryId: string, driverId: string, status: 'ARRIVED_AT_LOCATION' | 'FAILED', lat: number, lng: number) {
+    return db.transaction(async tx => {
+      const delivery = await tx.deliveries.findUnique({ where: { id: deliveryId }, lock: true });
+      if (!delivery) throw new Error('DELIVERY_NOT_FOUND');
+      if (!delivery.driver_id || delivery.driver_id !== driverId) throw new Error('FORBIDDEN');
+      if (!isPending(delivery.status)) throw new Error(delivery.status === 'DELIVERED' ? 'ALREADY_PROCESSED' : 'INVALID_STATE');
+      await tx.route_logs.create({ data: {
+        delivery_boy_id: driverId, delivery_id: deliveryId, lat, lng,
+        event: status === 'ARRIVED_AT_LOCATION' ? 'ARRIVED_AT_LOCATION' : 'DELIVERY_ATTEMPTED',
+      } });
+      if (status === 'FAILED') return tx.deliveries.update({ where: { id: deliveryId }, data: { status: 'FAILED' } });
       return delivery;
     });
   },
 
-  markDelivered: async (
-    deliveryId: string,
-    driverId: string,
-    tiffinBoxId: string,
-    returnedTiffinBoxId: string | null,
-    lat: number,
-    lng: number,
-  ) => {
-    // Pre-transaction validations (status updates persist even on failure)
-    const preDelivery = await db.deliveries.findUnique({
-      where: { id: deliveryId },
-      include: { subscriptions: true },
-    });
+  async markDelivered(deliveryId: string, driverId: string, tiffinBoxId: string, returnedTiffinBoxId: string | null, lat: number, lng: number) {
+    if (tiffinBoxId === returnedTiffinBoxId) throw new Error('INVALID_STATE');
+    const reference = await db.deliveries.findUnique({ where: { id: deliveryId } });
+    if (!reference) throw new Error('DELIVERY_NOT_FOUND');
 
-    if (!preDelivery) throw new Error("DELIVERY_NOT_FOUND");
-    if (preDelivery.status === "DELIVERED") throw new Error("ALREADY_PROCESSED");
-    if (preDelivery.status !== "PENDING" && preDelivery.status !== "DISPATCHED") throw new Error("INVALID_STATE");
-    if (!preDelivery.driver_id || preDelivery.driver_id !== driverId) throw new Error("FORBIDDEN");
+    const result = await db.transaction(async tx => {
+      const sub = await tx.subscriptions.findUnique({ where: { id: reference.subscription_id }, lock: true });
+      if (!sub) throw new Error('DATA_INTEGRITY_ERROR');
+      const delivery = await tx.deliveries.findUnique({ where: { id: deliveryId }, lock: true });
+      if (!delivery) throw new Error('DELIVERY_NOT_FOUND');
+      if (delivery.driver_id !== driverId || !delivery.driver_id) throw new Error('FORBIDDEN');
+      if (!isPending(delivery.status)) throw new Error(delivery.status === 'DELIVERED' ? 'ALREADY_PROCESSED' : 'INVALID_STATE');
 
-    const mealCost = preDelivery.subscriptions.price_per_meal_snapshot;
-    if (mealCost == null) throw new Error("INVALID_PRICE_CONFIGURATION");
+      const tracker = await tx.tiffin_tracker.findUnique({ where: { subscription_id: sub.id }, lock: true });
+      if (!tracker) throw new Error('DATA_INTEGRITY_ERROR');
+      if (tracker.tiffins_due >= 2) {
+        // Commit the blocked state even though the API returns a conflict.
+        await tx.deliveries.update({ where: { id: deliveryId }, data: { status: 'BLOCKED_TIFFIN_DEBT' } });
+        return { blocked: true as const };
+      }
 
-    // Tiffin debt check BEFORE transaction (so BLOCKED_TIFFIN_DEBT status persists)
-    const tracker = await db.tiffin_tracker.findUnique({
-      where: { subscription_id: preDelivery.subscription_id },
-    });
-    if (!tracker) throw new Error("DATA_INTEGRITY_ERROR");
+      const mealCost = Number(sub.price_per_meal_snapshot);
+      if (!Number.isFinite(mealCost) || mealCost <= 0) throw new Error('INVALID_PRICE_CONFIGURATION');
+      let wallet: any = null;
+      if (!delivery.is_buffer_meal) {
+        wallet = await tx.subscription_wallets.findUnique({ where: { subscription_id: sub.id }, lock: true });
+        if (!wallet) throw new Error('DATA_INTEGRITY_ERROR');
+        if (Number(wallet.balance) < mealCost) throw new Error('INSUFFICIENT_BALANCE');
+      }
 
-    if (tracker.tiffins_due >= 2) {
-      await db.deliveries.update({
-        where: { id: deliveryId },
-        data: { status: "BLOCKED_TIFFIN_DEBT" },
-      });
-      throw new Error("BLOCKED_TIFFIN_DEBT");
-    }
-
-    // Wallet balance check
-    const wallet = await db.subscription_wallets.findUnique({
-      where: { subscription_id: preDelivery.subscription_id },
-    });
-    if (!wallet) throw new Error("DATA_INTEGRITY_ERROR");
-    if (Number(wallet.balance) < Number(mealCost)) throw new Error("INSUFFICIENT_BALANCE");
-
-    // Tiffin box validation
-    const newTiffinBox = await db.tiffin_boxes.findUnique({
-      where: { id: tiffinBoxId },
-    });
-    if (!newTiffinBox) throw new Error("TIFFIN_NOT_FOUND");
-    if (newTiffinBox.status === "WITH_CUSTOMER")
-      throw new Error("TIFFIN_ALREADY_WITH_CUSTOMER");
-
-    if (returnedTiffinBoxId) {
-      const returnedTiffin = await db.tiffin_boxes.findUnique({
-        where: { id: returnedTiffinBoxId },
-      });
-      if (!returnedTiffin) throw new Error("RETURNED_TIFFIN_NOT_FOUND");
-    }
-
-    // Main transaction (only operations that must be atomic)
-    return await db.transaction(async (tx) => {
-      let newTiffinsDue = tracker.tiffins_due + 1;
+      // Lock boxes in stable order to avoid cross-delivery assignment races and deadlocks.
+      const ids = [tiffinBoxId, ...(returnedTiffinBoxId ? [returnedTiffinBoxId] : [])].sort();
+      const boxes = new Map<string, any>();
+      for (const id of ids) boxes.set(id, await tx.tiffin_boxes.findUnique({ where: { id }, lock: true }));
+      const outgoing = boxes.get(tiffinBoxId);
+      if (!outgoing) throw new Error('TIFFIN_NOT_FOUND');
+      if (outgoing.status !== 'IN_KITCHEN') throw new Error('TIFFIN_ALREADY_WITH_CUSTOMER');
       if (returnedTiffinBoxId) {
-        newTiffinsDue -= 1;
+        const returned = boxes.get(returnedTiffinBoxId);
+        if (!returned) throw new Error('RETURNED_TIFFIN_NOT_FOUND');
+        if (returned.status !== 'WITH_CUSTOMER') throw new Error('RETURNED_TIFFIN_NOT_OWNED');
+        const previousDelivery = await tx.deliveries.findFirst({ where: {
+          subscription_id: sub.id, tiffin_box_id: returnedTiffinBoxId, status: 'DELIVERED',
+        } });
+        if (!previousDelivery) throw new Error('RETURNED_TIFFIN_NOT_OWNED');
       }
-
-      await tx.tiffin_tracker.update({
-        where: { id: tracker.id },
-        data: { tiffins_due: newTiffinsDue },
-      });
-
-      const updateResult = await tx.deliveries.updateMany({
-        where: {
-          id: deliveryId,
-          status: { in: ["PENDING", "DISPATCHED"] },
-        },
-        data: {
-          status: "DELIVERED",
-          delivered_at: new Date(),
-          tiffin_box_id: tiffinBoxId,
-          location_locked: true,
-          location_locked_at: new Date(),
-        },
-      });
-
-      if (updateResult.count === 0) {
-        throw new Error("DELIVERY_ALREADY_COMPLETED");
-      }
-
-      const updatedDelivery = await tx.deliveries.findUnique({
-        where: { id: deliveryId },
-      });
-
-      await tx.tiffin_events.create({
-        data: {
-          tiffin_box_id: tiffinBoxId,
-          delivery_id: deliveryId,
-          action: "DELIVERED",
-          performed_by: driverId,
-        },
-      });
-
+      const updated = await tx.deliveries.updateMany({ where: {
+        id: deliveryId, status: { in: ['PENDING', 'DISPATCHED'] },
+      }, data: {
+        status: 'DELIVERED', delivered_at: new Date(), tiffin_box_id: tiffinBoxId,
+        location_locked: true, location_locked_at: new Date(),
+      } });
+      if (!updated.count) throw new Error('DELIVERY_ALREADY_COMPLETED');
+      await tx.tiffin_tracker.update({ where: { id: tracker.id }, data: {
+        tiffins_due: tracker.tiffins_due + (returnedTiffinBoxId ? 0 : 1),
+      } });
+      await tx.tiffin_events.create({ data: { tiffin_box_id: tiffinBoxId, delivery_id: deliveryId, action: 'DELIVERED', performed_by: driverId } });
       if (returnedTiffinBoxId) {
-        await tx.tiffin_events.create({
-          data: {
-            tiffin_box_id: returnedTiffinBoxId,
-            delivery_id: deliveryId,
-            action: "COLLECTED",
-            performed_by: driverId,
-          },
-        });
-
-        await tx.tiffin_boxes.update({
-          where: { id: returnedTiffinBoxId },
-          data: { status: "IN_KITCHEN" },
-        });
+        await tx.tiffin_events.create({ data: { tiffin_box_id: returnedTiffinBoxId, delivery_id: deliveryId, action: 'COLLECTED', performed_by: driverId } });
+        await tx.tiffin_boxes.update({ where: { id: returnedTiffinBoxId }, data: { status: 'IN_KITCHEN' } });
       }
-
-      await tx.tiffin_boxes.update({
-        where: { id: tiffinBoxId },
-        data: { status: "WITH_CUSTOMER" },
-      });
-
-      await tx.subscription_wallets.update({
-        where: { id: wallet.id },
-        data: { balance: { decrement: mealCost } },
-      });
-
-      await tx.wallet_transactions.create({
-        data: {
-          subscription_wallet_id: wallet.id,
-          amount: mealCost,
-          transaction_type: "DEBIT",
-          transaction_category: "MEAL_DEDUCTION",
-          reference_id: deliveryId,
-          description: `Meal deduction for delivery ${deliveryId}`,
-        },
-      });
-
-      await tx.route_logs.create({
-        data: {
-          delivery_boy_id: driverId,
-          delivery_id: deliveryId,
-          lat,
-          lng,
-          event: "HANDOVER_COMPLETE",
-        },
-      });
-
-      return updatedDelivery;
+      await tx.tiffin_boxes.update({ where: { id: tiffinBoxId }, data: { status: 'WITH_CUSTOMER' } });
+      if (!delivery.is_buffer_meal) {
+        await tx.subscription_wallets.update({ where: { id: wallet.id }, data: { balance: { decrement: mealCost } } });
+        await tx.wallet_transactions.create({ data: {
+          subscription_wallet_id: wallet.id, amount: mealCost, transaction_type: 'DEBIT',
+          transaction_category: 'MEAL_DEDUCTION', reference_id: deliveryId,
+          description: 'Meal deduction for delivery ' + deliveryId,
+        } });
+      }
+      await tx.route_logs.create({ data: {
+        delivery_boy_id: driverId, delivery_id: deliveryId, lat, lng, event: 'HANDOVER_COMPLETE',
+      } });
+      return { blocked: false as const, delivery: await tx.deliveries.findUnique({ where: { id: deliveryId } }) };
     });
+    if (result.blocked) throw new Error('BLOCKED_TIFFIN_DEBT');
+    return result.delivery;
   },
 };
 
-export const resetDeliveredMeal = async (deliveryId: string) => {
-  const delivery = await db.deliveries.findUnique({
-    where: { id: deliveryId },
-    include: {
-      subscriptions: {
-        include: {
-          subscription_wallets: true,
-          tiffin_tracker: true,
-        },
-      },
-    },
-  });
-
-  if (!delivery) {
-    throw new Error("DELIVERY_NOT_FOUND");
-  }
-
-  if (delivery.status !== "DELIVERED") {
-    throw new Error("INVALID_DELIVERY_STATE");
-  }
-
-  const mealCost = delivery.subscriptions.price_per_meal_snapshot;
-  if (mealCost == null) {
-    throw new Error("INVALID_PRICE_CONFIGURATION");
-  }
-
-  return await db.transaction(async (tx) => {
-    const resetResult = await tx.deliveries.updateMany({
-      where: {
-        id: deliveryId,
-        status: "DELIVERED",
-      },
-      data: { status: "PENDING" },
-    });
-
-    if (resetResult.count === 0) {
-      throw new Error("DELIVERY_ALREADY_RESET");
+export async function resetDeliveredMeal(deliveryId: string) {
+  const reference = await db.deliveries.findUnique({ where: { id: deliveryId } });
+  if (!reference) throw new Error('DELIVERY_NOT_FOUND');
+  return db.transaction(async tx => {
+    const sub = await tx.subscriptions.findUnique({ where: { id: reference.subscription_id }, lock: true });
+    if (!sub) throw new Error('DATA_INTEGRITY_ERROR');
+    const delivery = await tx.deliveries.findUnique({ where: { id: deliveryId }, lock: true });
+    if (!delivery || delivery.status !== 'DELIVERED') throw new Error('INVALID_DELIVERY_STATE');
+    const cost = Number(sub.price_per_meal_snapshot);
+    if (!Number.isFinite(cost) || cost <= 0) throw new Error('INVALID_PRICE_CONFIGURATION');
+    const tracker = await tx.tiffin_tracker.findUnique({ where: { subscription_id: sub.id }, lock: true });
+    if (tracker) await tx.tiffin_tracker.update({ where: { id: tracker.id }, data: {
+      tiffins_due: Math.max(0, tracker.tiffins_due - 1),
+    } });
+    if (!delivery.is_buffer_meal) {
+      const wallet = await tx.subscription_wallets.findUnique({ where: { subscription_id: sub.id }, lock: true });
+      if (!wallet) throw new Error('WALLET_NOT_FOUND');
+      await tx.subscription_wallets.update({ where: { id: wallet.id }, data: { balance: { increment: cost } } });
+      await tx.wallet_transactions.create({ data: {
+        subscription_wallet_id: wallet.id, amount: cost, transaction_type: 'CREDIT',
+        transaction_category: 'DELIVERY_REVERSAL', reference_id: deliveryId,
+        description: 'Reversal for delivery ' + deliveryId,
+      } });
     }
-
-    const isBuffer = delivery.is_buffer_meal;
-    if (!isBuffer) {
-      const wallet = delivery.subscriptions.subscription_wallets;
-      if (!wallet) {
-        throw new Error("WALLET_NOT_FOUND");
-      }
-
-      await tx.subscription_wallets.update({
-        where: { id: wallet.id },
-        data: { balance: { increment: mealCost } },
-      });
-
-      await tx.wallet_transactions.create({
-        data: {
-          subscription_wallet_id: wallet.id,
-          amount: mealCost,
-          transaction_type: "CREDIT",
-          transaction_category: "DELIVERY_REVERSAL",
-          reference_id: deliveryId,
-          description: `Reversal for delivery ${deliveryId}`,
-        },
-      });
-    }
-
-    const tracker = delivery.subscriptions.tiffin_tracker;
-    if (tracker) {
-      await tx.tiffin_tracker.update({
-        where: { id: tracker.id },
-        data: {
-          tiffins_due: Math.max(0, tracker.tiffins_due - 1),
-        },
-      });
-    }
-
-    return await tx.deliveries.findUnique({
-      where: { id: deliveryId },
-      include: {
-        subscriptions: {
-          include: {
-            subscription_wallets: true,
-            tiffin_tracker: true,
-          },
-        },
-      },
-    });
+    const updated = await tx.deliveries.updateMany({ where: { id: deliveryId, status: 'DELIVERED' }, data: { status: 'PENDING' } });
+    if (!updated.count) throw new Error('DELIVERY_ALREADY_RESET');
+    return tx.deliveries.findUnique({ where: { id: deliveryId }, include: {
+      subscriptions: { include: { subscription_wallets: true, tiffin_tracker: true } },
+    } });
   });
-};
+}
 
-// Helper function to fetch assigned deliveries for driver (used in controller)
-
-export const getAssignedDeliveriesForDriver = async (
-  driverId: string,
-  dateString: string,
-  slot?: 'LUNCH' | 'DINNER'
-) => {
-  const targetDate = new Date(dateString);
-  
-  if (isNaN(targetDate.getTime())) {
-    throw new Error('INVALID_DATE');
-  }
-
-  const startOfDay = new Date(targetDate);
-  startOfDay.setHours(0, 0, 0, 0);
-  
-  const nextDay = new Date(startOfDay);
-  nextDay.setDate(nextDay.getDate() + 1);
-
-  const whereClause: Record<string, any> = {
-    driver_id: driverId,
-    delivery_date: {
-      gte: startOfDay,
-      lt: nextDay,
-    },
-  };
-
-  if (slot) {
-    whereClause.slot = slot;
-  }
-
-  const deliveries = await db.deliveries.findMany({
-    where: whereClause,
-    select: {
-      id: true,
-      delivery_date: true,
-      slot: true,
-      status: true,
-      subscription_id: true,
-    },
-    orderBy: {
-      delivery_date: 'asc',
-    },
+export async function getAssignedDeliveriesForDriver(driverId: string, dateString: string, slot?: Slot) {
+  parseDate(dateString);
+  return db.deliveries.findMany({
+    where: { driver_id: driverId, delivery_date: dateString, ...(slot ? { slot } : {}) },
+    select: { id: true, delivery_date: true, slot: true, status: true, subscription_id: true },
+    orderBy: { delivery_date: 'asc' },
   });
-
-  return deliveries;
-};
+}

@@ -3,6 +3,7 @@ import { database } from '../../infrastructure/database/repositories';
 /** Feature-owned data access, backed by Sequelize. */
 export const deliveryRepository = {
   subscriptions: database.subscriptions,
+  users: database.users,
   deliveries: database.deliveries,
   route_logs: database.route_logs,
   tiffin_tracker: database.tiffin_tracker,

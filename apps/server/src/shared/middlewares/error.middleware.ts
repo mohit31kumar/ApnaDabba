@@ -34,6 +34,7 @@ const codes: Record<string, [number, string]> = {
   BLOCKED_TIFFIN_DEBT: [403, 'Delivery blocked due to tiffin debt.'],
   TIFFIN_NOT_FOUND: [404, 'Tiffin box not found.'],
   RETURNED_TIFFIN_NOT_FOUND: [404, 'Returned tiffin box not found.'],
+  RETURNED_TIFFIN_NOT_OWNED: [403, 'Tiffin box is not assigned to this subscription.'],
   TIFFIN_ALREADY_WITH_CUSTOMER: [409, 'Tiffin box is already with a customer.'],
   USER_NOT_FOUND: [404, 'User not found.'],
   DELIVERY_NOT_FOUND: [404, 'Delivery not found.'],
