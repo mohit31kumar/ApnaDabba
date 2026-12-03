@@ -1,69 +1,17 @@
 import { Router } from 'express';
-import { 
-  generateDeliveries, 
-  skipMyDelivery, 
-  getDeliveryDetails,
-  getDriverAssignedDeliveries,
-  logDriverArrival,
-  markDeliveryFailed,
-  markHandoverComplete
-} from './delivery.controller';
+import { generateDeliveries, skipMyDelivery, getDeliveryDetails, getDriverAssignedDeliveries, logDriverArrival, markDeliveryFailed, markHandoverComplete } from './delivery.controller';
 import { requireAuth } from '../../shared/middlewares/auth.middleware';
 import { requireRole, requireOwnership } from '../../shared/middlewares/rbac.middleware';
+import { schemas, validateBody, validateParams, validateQuery } from '../../shared/middlewares/validate.middleware';
 
 const router = Router();
-
-// ==========================================
-// ADMIN ROUTES
-// ==========================================
-router.post('/generate', requireAuth, requireRole('ADMIN'), generateDeliveries);
-
-// ==========================================
-// CUSTOMER ROUTES
-// ==========================================
-router.get('/:id', 
-  requireAuth, 
-  requireRole('CUSTOMER'), 
-  requireOwnership('deliveries', 'id', 'subscriptions.user_id'), 
-  getDeliveryDetails
-);
-router.post('/:id/skip', requireAuth, requireRole('CUSTOMER'), skipMyDelivery);
-
-// ==========================================
-// DRIVER FLOW ROUTES (DELIVERY_BOY)
-// ==========================================
-
-// 1. Fetch assigned deliveries (grouped by address/slot logic happens in service)
-router.get('/driver/assigned', 
-  requireAuth, 
-  requireRole('DELIVERY_BOY'), 
-  getDriverAssignedDeliveries
-);
-router.get('/:id/driver/assigned', 
-  requireAuth, 
-  requireRole('DELIVERY_BOY'), 
-  getDriverAssignedDeliveries
-);
-
-// 2. Mark arrived at location
-router.post('/:id/driver/arrive', 
-  requireAuth, 
-  requireRole('DELIVERY_BOY'), 
-  logDriverArrival
-);
-
-// 3. Mark delivery attempt failed
-router.post('/:id/driver/fail', 
-  requireAuth, 
-  requireRole('DELIVERY_BOY'), 
-  markDeliveryFailed
-);
-
-// 4. Mark successful handover (CRITICAL PATH)
-router.post('/:id/driver/deliver', 
-  requireAuth, 
-  requireRole('DELIVERY_BOY'), 
-  markHandoverComplete
-);
-
+router.use(requireAuth);
+router.post('/generate', requireRole('ADMIN'), validateBody(schemas.generate), generateDeliveries);
+router.get('/driver/assigned', requireRole('DELIVERY_BOY'), validateQuery(schemas.driverAssigned), getDriverAssignedDeliveries);
+router.get('/:id', requireRole('CUSTOMER'), validateParams(schemas.idParam), requireOwnership('deliveries', 'id', 'subscriptions.user_id'), getDeliveryDetails);
+router.post('/:id/skip', requireRole('CUSTOMER'), validateParams(schemas.idParam), skipMyDelivery);
+router.get('/:id/driver/assigned', requireRole('DELIVERY_BOY'), validateParams(schemas.idParam), validateQuery(schemas.driverAssigned), getDriverAssignedDeliveries);
+router.post('/:id/driver/arrive', requireRole('DELIVERY_BOY'), validateParams(schemas.idParam), validateBody(schemas.coords), logDriverArrival);
+router.post('/:id/driver/fail', requireRole('DELIVERY_BOY'), validateParams(schemas.idParam), validateBody(schemas.coords), markDeliveryFailed);
+router.post('/:id/driver/deliver', requireRole('DELIVERY_BOY'), validateParams(schemas.idParam), validateBody(schemas.handover), markHandoverComplete);
 export default router;
