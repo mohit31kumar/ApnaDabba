@@ -27,7 +27,7 @@ export async function getSubscriptionById(req: Request, res: Response): Promise<
   res.status(200).json({ success: true, data: await adminService.getSubscriptionById(req.params.id as string) });
 }
 export async function updateSubscriptionStatus(req: Request, res: Response): Promise<void> {
-  const updated = await adminService.updateSubscriptionStatus(req.params.id as string, req.body.status);
+  const updated = await adminService.updateSubscriptionStatus(req.params.id as string, req.body.status, req.user.id);
   res.status(200).json({ success: true, message: 'Subscription status updated.', data: updated });
 }
 export async function getDeliveries(req: Request, res: Response): Promise<void> {

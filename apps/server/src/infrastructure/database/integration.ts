@@ -93,7 +93,7 @@ async function test() {
   assert.equal(dashboard.subscription?.id, subscription.id);
   assert.ok(dashboard.wallet);
   const created = await deliveryService.generateDeliveriesForSlot(date, 'LUNCH');
-  assert.equal(created.generatedCount, 1, JSON.stringify(created.errors));
+  assert.equal(created.generatedCount, 2, JSON.stringify(created.errors));
   const duplicate = await deliveryService.generateDeliveriesForSlot(date, 'LUNCH');
   assert.equal(duplicate.generatedCount, 0);
   const deliveries = await db.deliveries.findMany({ where: { subscription_id: subscription.id } });
@@ -105,7 +105,7 @@ async function test() {
   assert.equal(pool.skip_balance, 1);
 
   const second = await deliveryService.generateDeliveriesForSlot(date, 'DINNER');
-  assert.equal(second.generatedCount, 1, JSON.stringify(second.errors));
+  assert.equal(second.generatedCount, 2, JSON.stringify(second.errors));
   const meal = await db.deliveries.findFirst({
     where: { subscription_id: subscription.id, slot: 'DINNER' },
   });

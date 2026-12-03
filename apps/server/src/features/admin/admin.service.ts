@@ -140,12 +140,18 @@ export const adminService = {
     return subscription;
   },
 
-  updateSubscriptionStatus: async (subscriptionId: string, status: string) => {
-    return await db.subscriptions.update({
-      where: { id: subscriptionId },
-      data: { status },
-    });
-  },
+  updateSubscriptionStatus: (subscriptionId: string, status: string, adminId: string) =>
+    db.transaction(async tx => {
+      const current = await tx.subscriptions.findUnique({ where: { id: subscriptionId }, lock: true });
+      if (!current) throw new Error('SUBSCRIPTION_NOT_FOUND');
+      if (current.status === status) return current;
+      const updated = await tx.subscriptions.update({ where: { id: subscriptionId }, data: { status } });
+      await tx.audit_logs.create({ data: {
+        entity_name: 'subscriptions', entity_id: subscriptionId, action: 'ADMIN_UPDATED_SUBSCRIPTION_STATUS',
+        previous_state: { status: current.status }, new_state: { status }, performed_by: adminId,
+      } });
+      return updated;
+    }),
 
   // ==========================================
   // DELIVERY MONITORING

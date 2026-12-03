@@ -72,12 +72,10 @@ export const deliveryService = {
       if (delivery.is_buffer_meal) throw new Error('CANNOT_SKIP_BUFFER_MEAL');
       if (new Date().getTime() >= new Date(delivery.cutoff_time).getTime()) throw new Error('CUTOFF_TIME_PASSED');
       if (sub.skip_balance <= 0) throw new Error('NO_SKIPS_REMAINING');
-      const [updated] = await Promise.all([
-        tx.deliveries.update({ where: { id: deliveryId }, data: { status: 'SKIPPED' } }),
-        tx.subscriptions.update({ where: { id: sub.id }, data: {
-          skip_balance: { decrement: 1 }, skipped_meal_pool: { increment: 1 },
-        } }),
-      ]);
+      const updated = await tx.deliveries.update({ where: { id: deliveryId }, data: { status: 'SKIPPED' } });
+      await tx.subscriptions.update({ where: { id: sub.id }, data: {
+        skip_balance: { decrement: 1 }, skipped_meal_pool: { increment: 1 },
+      } });
       return updated;
     });
   },
