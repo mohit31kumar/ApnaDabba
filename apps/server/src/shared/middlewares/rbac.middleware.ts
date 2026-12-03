@@ -1,135 +1,59 @@
 import { Request, Response, NextFunction } from 'express';
-import { database as db } from '../../infrastructure/database/repositories';
+import { database } from '../../infrastructure/database/repositories';
 import { validators } from '../utils/validators';
 
-/**
- * Ensures the user has one of the allowed roles.
- * ADMIN automatically bypasses this check.
- */
-export const requireRole = (...allowedRoles: string[]) => {
+export function requireRole(...allowedRoles: string[]) {
+  if (!allowedRoles.length) throw new Error('requireRole requires at least one role');
   return (req: Request, res: Response, next: NextFunction): void => {
-    if (!req.user || !req.user.role) {
-      res.status(401).json({
-        success: false,
-        error: 'UNAUTHORIZED',
-        message: 'Authentication required.'
-      });
+    if (!req.user?.id) {
+      res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Authentication required.' });
       return;
     }
-
-    // ADMIN has full access to all routes
-    if (req.user.role === 'ADMIN') {
-      return next();
-    }
-
-    // Check if user's role is in the allowed list
+    // Exact role membership: administrative users must not inherit customer/driver actions.
     if (!allowedRoles.includes(req.user.role)) {
-      res.status(403).json({
-        success: false,
-        error: 'FORBIDDEN',
-        message: 'You do not have permission to access this resource.'
-      });
+      res.status(403).json({ success: false, error: 'FORBIDDEN', message: 'Permission denied.' });
       return;
     }
-
     next();
   };
+}
+
+type OwnershipModel = 'deliveries' | 'subscriptions' | 'delivery_addresses';
+const ownerPaths: Record<OwnershipModel, string[]> = {
+  deliveries: ['subscriptions.user_id'],
+  subscriptions: ['user_id'],
+  delivery_addresses: ['user_id'],
 };
 
-/**
- * Ensures the requesting user owns the requested resource.
- * ADMIN automatically bypasses this check.
- * 
- * @param model - The Sequelize repository name (e.g., 'subscriptions', 'deliveries')
- * @param idParam - The URL parameter key containing the resource ID (e.g., 'id')
- * @param ownerPath - The object path to the user ID (e.g., 'user_id' or 'subscription.user_id')
- */
-export const requireOwnership = (model: string, idParam: string = 'id', ownerPath: string = 'user_id') => {
+export function requireOwnership(model: OwnershipModel, idParam = 'id', ownerPath = 'user_id') {
+  if (!ownerPaths[model].includes(ownerPath)) throw new Error('Unsupported resource ownership path');
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    if (!req.user?.id) {
+      res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Authentication required.' });
+      return;
+    }
+    const resourceId = req.params[idParam];
+    if (typeof resourceId !== 'string' || !validators.isUUID(resourceId)) {
+      res.status(400).json({ success: false, error: 'VALIDATION_ERROR', message: 'Invalid resource ID.' });
+      return;
+    }
     try {
-      if (!req.user || !req.user.id) {
-        res.status(401).json({
-          success: false,
-          error: 'UNAUTHORIZED',
-          message: 'Authentication required.'
-        });
-        return;
-      }
-
-      const resourceId = req.params[idParam] as string;
-      if (!resourceId) {
-        res.status(400).json({
-          success: false,
-          error: 'BAD_REQUEST',
-          message: `Missing URL parameter: ${idParam}`
-        });
-        return;
-      }
-
-      // [AUDIT FIX] Reject invalid UUIDs by validating UUID before querying
-      if (!validators.isUUID(resourceId)) {
-        res.status(400).json({
-          success: false,
-          error: 'BAD_REQUEST',
-          message: 'Invalid resource ID format. Must be a valid UUID.'
-        });
-        return;
-      }
-
-      const delegate = (db as any)[model];
-      if (!delegate) {
-        throw new Error(`Sequelize repository '${model}' does not exist.`);
-      }
-
-      // [AUDIT FIX] Dynamically include relations if the ownerPath is nested (e.g., 'subscription.user_id')
-      const includeRelation = ownerPath.includes('.') ? { [ownerPath.split('.')[0]]: true } : undefined;
-
-      const resource = await delegate.findUnique({
+      const relation = ownerPath.includes('.') ? ownerPath.split('.')[0] : null;
+      const resource = await database[model].findUnique({
         where: { id: resourceId },
-        include: includeRelation
+        ...(relation ? { include: { [relation]: { select: { user_id: true } } } } : {}),
       });
-
       if (!resource) {
-        res.status(404).json({
-          success: false,
-          error: 'NOT_FOUND',
-          message: 'Requested resource not found.'
-        });
+        res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Resource not found.' });
         return;
       }
-
-      if (req.user.role === 'ADMIN') {
-        req.resource = resource; 
-        return next();
-      }
-
-      // Dynamically resolve the owner ID based on the provided path
-      const pathParts = ownerPath.split('.');
-      let resolvedOwnerId = resource;
-      for (const part of pathParts) {
-        resolvedOwnerId = resolvedOwnerId ? resolvedOwnerId[part] : undefined;
-      }
-
-      if (resolvedOwnerId !== req.user.id) {
-        res.status(403).json({
-          success: false,
-          error: 'FORBIDDEN',
-          message: 'Access denied. You do not own this resource.'
-        });
+      const owner = relation ? resource[relation]?.user_id : resource.user_id;
+      if (req.user.role !== 'ADMIN' && owner !== req.user.id) {
+        res.status(403).json({ success: false, error: 'FORBIDDEN', message: 'Permission denied.' });
         return;
       }
-
-      // Attach resource to request to prevent duplicate DB calls in the controller
       req.resource = resource;
       next();
-
-    } catch (error: any) {
-      console.error(`[RBAC] requireOwnership Error on model '${model}':`, error.message);
-      res.status(500).json({
-        success: false,
-        error: 'SERVER_ERROR',
-        message: 'An unexpected error occurred during authorization.'
-      });
-    }
+    } catch (error) { next(error); }
   };
-};
+}
