@@ -1,4 +1,4 @@
-import { FindOptions, Model, ModelStatic, Op, Transaction, UniqueConstraintError, literal } from 'sequelize';
+import { FindOptions, Includeable, Model, ModelStatic, Op, Transaction, UniqueConstraintError, literal } from 'sequelize';
 import { sequelize } from './sequelize';
 import { initializeModels } from './models';
 
@@ -63,7 +63,7 @@ function attributes(model: ModelStatic<Model>, spec?: Query): string[] | undefin
   const fields = Object.entries(spec.select).filter(([key, value]) => value === true && model.getAttributes()[key]).map(([key]) => key);
   return fields.length ? fields : ['id'];
 }
-function includes(model: ModelStatic<Model>, spec?: Query): FindOptions['include'] {
+function includes(model: ModelStatic<Model>, spec?: Query): Includeable[] | undefined {
   const requested = spec?.include ?? spec?.select;
   if (!requested) return undefined;
   return Object.entries(requested).flatMap(([key, selection]) => {
