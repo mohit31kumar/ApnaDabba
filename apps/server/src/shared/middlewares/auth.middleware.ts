@@ -15,21 +15,23 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   }
   try {
     const payload = jwt.verify(authorization.slice(7), env.JWT_SECRET, {
-      algorithms: ['HS256'],
-      issuer: env.JWT_ISSUER,
-      audience: env.JWT_AUDIENCE,
+      algorithms: ['HS256'], issuer: env.JWT_ISSUER, audience: env.JWT_AUDIENCE,
     });
     if (typeof payload !== 'object' || payload.token_use !== 'access' ||
-        typeof payload.id !== 'string' || !validators.isUUID(payload.id)) {
+        typeof payload.id !== 'string' || typeof payload.sid !== 'string' ||
+        !validators.isUUID(payload.id) || !validators.isUUID(payload.sid)) {
       res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Invalid access token.' });
       return;
     }
-    const user = await authRepository.users.findUnique({
-      where: { id: payload.id },
-      select: { id: true, role: true, is_active: true, is_temp_password: true },
+    // Reads the *current* role and active status; checks session revocation on every request.
+    const session = await authRepository.refresh_tokens.findUnique({
+      where: { id: payload.sid, user_id: payload.id, revoked: false },
+      include: { users: { select: { id: true, role: true, is_active: true, is_temp_password: true } } },
     });
-    if (!user || !user.is_active || !roles.has(user.role)) {
-      res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Account is unavailable.' });
+    const user = session?.users;
+    if (!session || new Date(session.expires_at).getTime() <= Date.now() ||
+        !user?.is_active || !roles.has(user.role)) {
+      res.status(401).json({ success: false, error: 'UNAUTHORIZED', message: 'Session is unavailable.' });
       return;
     }
     req.user = { id: user.id, role: user.role };

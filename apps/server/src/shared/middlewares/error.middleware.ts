@@ -13,6 +13,7 @@ const codes: Record<string, [number, string]> = {
   PLAN_CODE_EXISTS: [409, 'Plan code already exists.'],
   OVERLAPPING_SUBSCRIPTION: [409, 'Subscription dates overlap with an existing subscription.'],
   INVALID_CREDENTIALS: [401, 'Invalid phone or password.'],
+  PASSWORD_REUSED: [409, 'Choose a different password.'],
   ACCOUNT_DISABLED: [403, 'Account is disabled.'],
   INVALID_TOKEN: [401, 'Invalid or expired token.'],
   TOKEN_REUSED: [401, 'Refresh token was already used.'],

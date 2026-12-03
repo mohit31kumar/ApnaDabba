@@ -1,229 +1,126 @@
-import { authRepository as db } from './auth.repository';
 import bcrypt from 'bcryptjs';
+import { authRepository as db } from './auth.repository';
 import { tokenUtils } from '../../shared/utils/token.utils';
 
+type SafeUser = { id: string; phone: string; role: string; first_name: string | null; last_name: string | null };
+function publicUser(user: SafeUser) {
+  return { id: user.id, phone: user.phone, role: user.role, first_name: user.first_name, last_name: user.last_name };
+}
+function expiration(): Date {
+  return new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+}
+function tokenPair(user: { id: string; role: string }, sessionId: string, refreshToken: string) {
+  return {
+    access_token: tokenUtils.generateAccessToken(user.id, user.role, sessionId),
+    refresh_token: refreshToken,
+  };
+}
+
 export const authService = {
-  register: async (phone: string, password: string, first_name: string, last_name: string) => {
-    const existingUser = await db.users.findUnique({
-      where: { phone }
-    });
-
-    if (existingUser) {
-      throw new Error('PHONE_ALREADY_EXISTS');
-    }
-
-    const salt = await bcrypt.genSalt(10);
-    const password_hash = await bcrypt.hash(password, salt);
-
-    const user = await db.users.create({
-      data: {
-        phone,
-        role: 'CUSTOMER',
-        first_name,
-        last_name,
-        password_hash,
-        is_temp_password: false,
-        is_active: true
-      },
-      select: {
-        id: true,
-        phone: true,
-        role: true,
-        first_name: true,
-        last_name: true,
-        is_temp_password: true
-      }
-    });
-
-    const accessToken = tokenUtils.generateAccessToken(user.id, user.role);
+  async register(phone: string, password: string, first_name: string, last_name: string) {
+    const password_hash = await bcrypt.hash(password, 12);
     const rawRefreshToken = tokenUtils.generateRawRefreshToken();
-    const hashedRefreshToken = tokenUtils.hashRefreshToken(rawRefreshToken);
-
-    const refreshTokenExpiry = new Date();
-    refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + 7);
-
-    await db.refresh_tokens.create({
-      data: {
-        user_id: user.id,
-        token_hash: hashedRefreshToken,
-        expires_at: refreshTokenExpiry,
-        revoked: false
+    let result;
+    try {
+      result = await db.transaction(async tx => {
+        if (await tx.users.findUnique({ where: { phone } })) throw new Error('PHONE_ALREADY_EXISTS');
+        const user = await tx.users.create({ data: {
+          phone, role: 'CUSTOMER', first_name, last_name, password_hash,
+          is_temp_password: false, is_active: true,
+        } });
+        const session = await tx.refresh_tokens.create({ data: {
+          user_id: user.id, token_hash: tokenUtils.hashRefreshToken(rawRefreshToken),
+          expires_at: expiration(), revoked: false,
+        } });
+        return { user, session };
+      });
+    } catch (error) {
+      if (error instanceof Error && (error.message === 'PHONE_ALREADY_EXISTS' || 'name' in error && error.name === 'SequelizeUniqueConstraintError')) {
+        throw new Error('PHONE_ALREADY_EXISTS');
       }
-    });
-
-    const safeUser = {
-      id: user.id,
-      phone: user.phone,
-      role: user.role,
-      first_name: user.first_name,
-      last_name: user.last_name
-    };
-
+      throw error;
+    }
     return {
-      user: safeUser,
-      tokens: {
-        access_token: accessToken,
-        refresh_token: rawRefreshToken
-      },
-      force_password_change: false
+      user: publicUser(result.user),
+      tokens: tokenPair(result.user, result.session.id, rawRefreshToken),
+      force_password_change: false,
     };
   },
 
-  loginWithPassword: async (phone: string, password: string) => {
-    const user = await db.users.findUnique({
-      where: { phone }
-    });
+  async loginWithPassword(phone: string, password: string) {
+    const user = await db.users.findUnique({ where: { phone } });
+    // Same error for unknown users and bad passwords; avoid a direct account-enumeration oracle.
+    const valid = user?.password_hash ? await bcrypt.compare(password, user.password_hash) : false;
+    if (!valid) throw new Error('INVALID_CREDENTIALS');
+    if (!user.is_active) throw new Error('ACCOUNT_DISABLED');
 
-    if (!user) {
-      throw new Error('INVALID_CREDENTIALS');
-    }
-
-    if (!user.is_active) {
-      throw new Error('ACCOUNT_DISABLED');
-    }
-
-    if (!user.password_hash) {
-      throw new Error('INVALID_CREDENTIALS');
-    }
-    const isPasswordValid = await bcrypt.compare(password, user.password_hash);
-    if (!isPasswordValid) {
-      throw new Error('INVALID_CREDENTIALS');
-    }
-
-    const accessToken = tokenUtils.generateAccessToken(user.id, user.role);
     const rawRefreshToken = tokenUtils.generateRawRefreshToken();
-    const hashedRefreshToken = tokenUtils.hashRefreshToken(rawRefreshToken);
-
-    const refreshTokenExpiry = new Date();
-    refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + 7);
-
-    await db.refresh_tokens.create({
-      data: {
-        user_id: user.id,
-        token_hash: hashedRefreshToken,
-        expires_at: refreshTokenExpiry,
-        revoked: false
-      }
-    });
-
-    const safeUser = {
-      id: user.id,
-      phone: user.phone,
-      role: user.role,
-      first_name: user.first_name,
-      last_name: user.last_name
-    };
-
+    const session = await db.refresh_tokens.create({ data: {
+      user_id: user.id, token_hash: tokenUtils.hashRefreshToken(rawRefreshToken),
+      expires_at: expiration(), revoked: false,
+    } });
     return {
-      user: safeUser,
-      tokens: {
-        access_token: accessToken,
-        refresh_token: rawRefreshToken 
-      },
-      force_password_change: user.is_temp_password
+      user: publicUser(user),
+      tokens: tokenPair(user, session.id, rawRefreshToken),
+      force_password_change: user.is_temp_password,
     };
   },
 
-  rotateRefreshToken: async (rawRefreshToken: string) => {
-    const hashedToken = tokenUtils.hashRefreshToken(rawRefreshToken);
+  async rotateRefreshToken(rawRefreshToken: string) {
+    const token_hash = tokenUtils.hashRefreshToken(rawRefreshToken);
+    const existing = await db.refresh_tokens.findUnique({ where: { token_hash } });
+    if (!existing) throw new Error('INVALID_TOKEN');
+    if (existing.revoked) throw new Error('TOKEN_REUSED');
 
-    const existingToken = await db.refresh_tokens.findUnique({
-      where: { token_hash: hashedToken },
-      include: { users: true }
+    const newRaw = tokenUtils.generateRawRefreshToken();
+    const output = await db.transaction(async tx => {
+      // Consistent lock order: user, then token. Concurrent rotations cannot both succeed.
+      const user = await tx.users.findUnique({ where: { id: existing.user_id }, lock: true });
+      if (!user?.is_active) throw new Error('ACCOUNT_DISABLED');
+      const current = await tx.refresh_tokens.findUnique({ where: { id: existing.id }, lock: true });
+      if (!current) throw new Error('INVALID_TOKEN');
+      if (current.revoked) throw new Error('TOKEN_REUSED');
+      if (new Date(current.expires_at).getTime() <= Date.now()) throw new Error('INVALID_TOKEN');
+      const revoked = await tx.refresh_tokens.updateMany({
+        where: { id: current.id, revoked: false }, data: { revoked: true },
+      });
+      if (!revoked.count) throw new Error('TOKEN_REUSED');
+      const session = await tx.refresh_tokens.create({ data: {
+        user_id: user.id, token_hash: tokenUtils.hashRefreshToken(newRaw),
+        expires_at: expiration(), revoked: false,
+      } });
+      return { user, session };
     });
-
-    if (!existingToken) {
-      throw new Error('INVALID_TOKEN');
-    }
-
-    if (existingToken.revoked) {
-      throw new Error('TOKEN_REUSED');
-    }
-
-    if (!existingToken.users.is_active) {
-      throw new Error('ACCOUNT_DISABLED');
-    }
-
-    const nowWithTolerance = new Date(Date.now() - 15000);
-    if (existingToken.expires_at < nowWithTolerance) {
-      throw new Error('INVALID_TOKEN');
-    }
-
-    const accessToken = tokenUtils.generateAccessToken(existingToken.user_id, existingToken.users.role);
-    const newRawRefreshToken = tokenUtils.generateRawRefreshToken();
-    const newHashedRefreshToken = tokenUtils.hashRefreshToken(newRawRefreshToken);
-    
-    const newExpiry = new Date();
-    newExpiry.setDate(newExpiry.getDate() + 7);
-
-    await db.transaction(async (tx) => {
-      // Re-check user active status inside transaction
-      const user = await tx.users.findUnique({
-        where: { id: existingToken.user_id },
-        select: { is_active: true },
-      });
-
-      if (!user || !user.is_active) {
-        throw new Error('ACCOUNT_DISABLED');
-      }
-
-      const revocationResult = await tx.refresh_tokens.updateMany({
-        where: {
-          id: existingToken.id,
-          revoked: false 
-        },
-        data: { revoked: true }
-      });
-
-      if (revocationResult.count === 0) {
-        throw new Error('TOKEN_REUSED');
-      }
-
-      await tx.refresh_tokens.create({
-        data: {
-          user_id: existingToken.user_id,
-          token_hash: newHashedRefreshToken,
-          expires_at: newExpiry,
-          revoked: false
-        }
-      });
-      // Note: Deliberately NOT deleting old tokens as per strictly enforced rule.
-    });
-
-    return {
-      access_token: accessToken,
-      refresh_token: newRawRefreshToken
-    };
+    return tokenPair(output.user, output.session.id, newRaw);
   },
 
-  logout: async (userId: string, rawRefreshToken: string): Promise<void> => {
-    const hashedToken = tokenUtils.hashRefreshToken(rawRefreshToken);
-
-    const tokenRecord = await db.refresh_tokens.findUnique({
-      where: { token_hash: hashedToken }
+  async logout(userId: string, rawRefreshToken: string): Promise<void> {
+    const token = await db.refresh_tokens.findUnique({ where: { token_hash: tokenUtils.hashRefreshToken(rawRefreshToken) } });
+    if (!token || token.user_id !== userId) throw new Error('INVALID_TOKEN');
+    const revoked = await db.refresh_tokens.updateMany({
+      where: { id: token.id, user_id: userId, revoked: false }, data: { revoked: true },
     });
-
-    if (!tokenRecord || tokenRecord.user_id !== userId) {
-      throw new Error('INVALID_TOKEN');
-    }
-
-    if (tokenRecord.revoked) {
-      throw new Error('TOKEN_ALREADY_REVOKED');
-    }
-
-    await db.refresh_tokens.update({
-      where: { id: tokenRecord.id },
-      data: { revoked: true }
-    });
+    if (!revoked.count) throw new Error('TOKEN_ALREADY_REVOKED');
   },
 
-  logoutAll: async (userId: string): Promise<void> => {
-    await db.refresh_tokens.updateMany({
-      where: { 
-        user_id: userId,
-        revoked: false 
-      },
-      data: { revoked: true }
+  async logoutAll(userId: string): Promise<void> {
+    await db.refresh_tokens.updateMany({ where: { user_id: userId, revoked: false }, data: { revoked: true } });
+  },
+
+  async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
+    if (currentPassword === newPassword) throw new Error('PASSWORD_REUSED');
+    const newHash = await bcrypt.hash(newPassword, 12);
+    await db.transaction(async tx => {
+      const user = await tx.users.findUnique({ where: { id: userId }, lock: true });
+      if (!user?.is_active || !user.password_hash || !await bcrypt.compare(currentPassword, user.password_hash)) {
+        throw new Error('INVALID_CREDENTIALS');
+      }
+      if (await bcrypt.compare(newPassword, user.password_hash)) throw new Error('PASSWORD_REUSED');
+      await tx.users.update({ where: { id: userId }, data: {
+        password_hash: newHash, is_temp_password: false,
+      } });
+      // Revoking all refresh sessions also invalidates every access token linked to them.
+      await tx.refresh_tokens.updateMany({ where: { user_id: userId, revoked: false }, data: { revoked: true } });
     });
-  }
+  },
 };
