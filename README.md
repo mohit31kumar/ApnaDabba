@@ -1,41 +1,27 @@
 # ApnaDabba
 
-Subscription-based tiffin delivery and management platform for customers, delivery partners and administrators.
+Feature-based npm Workspaces/Turborepo monorepo for tiffin delivery. Transitional branch: refactor.
 
-## Current status
+## Setup
 
-The `refactor` branch is a transitional baseline, not a production release. Phase 01 recovers the existing MySQL implementation and cleans the tracked repository. The legacy Next.js client and Express/Prisma server remain temporarily in `client/` and `server/`. The approved target is a feature-based Turborepo with React/Vite admin, Expo customer and driver apps, Express/TypeScript, Sequelize/MySQL and shared Zod schemas. Framework and ORM migrations are deferred.
+Node.js 22 and npm 10.9.2. Copy apps/server/.env.example to apps/server/.env and apps/legacy-web/.env.example to apps/legacy-web/.env.local. Use a disposable local MySQL database, never production credentials.
+
+```sh
+npm install
+npm run build
+npm run typecheck
+npm run lint
+npm run dev
+```
+
+The first install must generate the root package-lock.json; commit it before using npm ci. Prisma generation runs as part of the server build/typecheck. Apply migrations only to a disposable local database using `npm exec --workspace=@apnadabba/server -- prisma migrate deploy`. Health: http://localhost:5000/health; legacy web: http://localhost:3000.
+
+Run a single application: `npm run dev -- --filter=@apnadabba/server` or `npm run dev -- --filter=@apnadabba/legacy-web`. Test command is reserved for real test suites; none yet. Lint currently covers legacy web; backend lint rules will be introduced during stabilization.
 
 ## Documentation
 
-- [Approved target stack](docs/TECHSTACK.md)
-- [Finalized business flows](docs/module-flows.md)
-- [Historical module checklist](docs/status.txt)
-- [Engineering standards](docs/standards.txt)
-- [Phase 01 reconciliation and verification](docs/phase-01-baseline.md)
-- [Credential rotation checklist](docs/security-remediation.md)
-
-## Local baseline verification
-
-Use Node.js 22 LTS and npm, with a disposable MySQL/MariaDB database. Copy the example environment files to `server/.env` and `client/.env.local`, and replace placeholders locally. Do not use production credentials.
-
-```sh
-cd server
-npm ci
-npm run prisma:generate
-npm run build
-# Only after confirming DATABASE_URL points to a disposable local database:
-npx prisma migrate deploy
-npm run dev
-```
-
-In another terminal:
-
-```sh
-cd client
-npm ci
-npm run build
-npm run dev
-```
-
-Check `http://localhost:5000/health` and the web client at `http://localhost:3000`. See the baseline report for known blockers. Builds and runtime checks have not been executed in this refactoring session.
+- [Phase 02 architecture and verification](docs/phase-02-architecture.md)
+- [Target technology stack](docs/TECHSTACK.md)
+- [Business flows](docs/module-flows.md)
+- [Phase 01 baseline](docs/phase-01-baseline.md)
+- [Security remediation](docs/security-remediation.md)
