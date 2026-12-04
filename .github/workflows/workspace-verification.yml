@@ -33,7 +33,9 @@ jobs:
           node-version: '22'
       - name: Install dependencies
         run: |
-          if test -f package-lock.json; then npm ci; else npm install; fi
+          rm -f package-lock.json
+          npm install --package-lock-only --ignore-scripts
+          npm ci
       - name: Upload workspace lockfile
         uses: actions/upload-artifact@v4
         with:
@@ -47,6 +49,19 @@ jobs:
       - run: npm run db:verify --workspace=@apnadabba/server
       - run: npm run db:integration --workspace=@apnadabba/server
       - run: npm run db:http --workspace=@apnadabba/server
+      - name: Audit production backend dependencies
+        run: npm audit --omit=dev --audit-level=high --workspace=@apnadabba/server
+      - name: Enforce workspace dependency audit (moderate+)
+        run: npm audit --audit-level=moderate
+      - name: Report full workspace dependency alerts
+        run: |
+          npm audit --json > workspace-audit.json || true
+          node -e "const a=require('./workspace-audit.json'); console.log('Workspace audit:',JSON.stringify(a.metadata?.vulnerabilities||{})); for(const [name,v] of Object.entries(a.vulnerabilities||{})) console.log(name,v.severity,'range='+v.range,'fix='+JSON.stringify(v.fixAvailable),'via='+v.via.map(x=>typeof x==='string'?x:x.title).join('; '))"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workspace-audit
+          path: workspace-audit.json
+          if-no-files-found: warn
 
   lockfile:
     needs: baseline
@@ -60,7 +75,9 @@ jobs:
         with:
           node-version: '22'
       - name: Generate reproducible npm lockfile
-        run: npm install --package-lock-only --ignore-scripts
+        run: |
+          rm -f package-lock.json
+          npm install --package-lock-only --ignore-scripts
       - name: Verify clean workspace installation and builds
         run: |
           npm ci
@@ -72,6 +89,11 @@ jobs:
           git add package-lock.json
           if git diff --cached --quiet; then
             echo 'Lockfile already current'
+            exit 0
+          fi
+          git fetch origin refactor
+          if test "$(git rev-parse HEAD)" != "$(git rev-parse origin/refactor)"; then
+            echo 'Branch advanced since checkout; later run will commit the latest lockfile'
             exit 0
           fi
           git config user.name 'github-actions[bot]'

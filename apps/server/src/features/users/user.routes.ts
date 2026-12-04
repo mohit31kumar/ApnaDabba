@@ -1,34 +1,13 @@
 import { Router } from 'express';
-import { 
-  getMyProfile, 
-  getAllUsers, 
-  createAdminUser, 
-  updateUserStatus 
-} from './user.controller';
+import { getMyProfile, getAllUsers, createAdminUser, updateUserStatus } from './user.controller';
 import { requireAuth } from '../../shared/middlewares/auth.middleware';
 import { requireRole } from '../../shared/middlewares/rbac.middleware';
+import { schemas, validateBody, validateQuery, validateParams } from '../../shared/middlewares/validate.middleware';
 
 const router = Router();
-
-// ==========================================
-// SHARED ROUTES (All authenticated users)
-// ==========================================
-
-// Get personal profile (Customers, Delivery Boys, Admins)
-router.get('/me', requireAuth, getMyProfile);
-
-
-// ==========================================
-// ADMIN ONLY ROUTES
-// ==========================================
-
-// List all users with pagination and filtering
-router.get('/', requireAuth, requireRole('ADMIN'), getAllUsers);
-
-// Create new staff or customer accounts
-router.post('/', requireAuth, requireRole('ADMIN'), createAdminUser);
-
-// Enable/Disable a user account
-router.patch('/:id/status', requireAuth, requireRole('ADMIN'), updateUserStatus);
-
+router.use(requireAuth);
+router.get('/me', getMyProfile);
+router.get('/', requireRole('ADMIN'), validateQuery(schemas.userList), getAllUsers);
+router.post('/', requireRole('ADMIN'), validateBody(schemas.adminUser), createAdminUser);
+router.patch('/:id/status', requireRole('ADMIN'), validateParams(schemas.idParam), validateBody(schemas.active), updateUserStatus);
 export default router;

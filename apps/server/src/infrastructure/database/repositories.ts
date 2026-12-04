@@ -12,6 +12,7 @@ type Query = {
   take?: number;
   data?: Record<string, any>;
   _sum?: Record<string, boolean>;
+  lock?: boolean;
 };
 type Row = Record<string, any>;
 const operators: Record<string, symbol> = {
@@ -127,6 +128,7 @@ function repository(table: string, transaction?: Transaction) {
     include: includes(model(), query),
     order: sort(model(), query.orderBy),
     offset: query.skip, limit: query.take, transaction,
+    ...(query.lock && transaction ? { lock: transaction.LOCK.UPDATE } : {}),
   });
   return {
     async findUnique(query: Query): Promise<any> {

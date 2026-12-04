@@ -1,45 +1,23 @@
 import { Response } from 'express';
 
-export interface ApiResponse<T = any> {
+export interface ApiResponse<T = unknown> {
   success: boolean;
   statusCode: number;
   message: string;
   data?: T;
-  error?: any;
+  error?: string;
 }
-
-export const sendResponse = <T>(
-  res: Response,
-  statusCode: number,
-  message: string,
-  data?: T,
-  error?: any
-): Response => {
-  const response: ApiResponse<T> = {
-    success: statusCode < 400,
-    statusCode,
-    message,
-    ...(data && { data }),
-    ...(error && { error }),
+export function sendResponse<T>(res: Response, statusCode: number, message: string, data?: T, error?: string): Response {
+  const body: ApiResponse<T> = {
+    success: statusCode < 400, statusCode, message,
+    ...(data !== undefined ? { data } : {}),
+    ...(error !== undefined ? { error } : {}),
   };
-
-  return res.status(statusCode).json(response);
-};
-
-export const sendSuccess = <T>(
-  res: Response,
-  statusCode: number,
-  message: string,
-  data?: T
-): Response => {
+  return res.status(statusCode).json(body);
+}
+export function sendSuccess<T>(res: Response, statusCode: number, message: string, data?: T): Response {
   return sendResponse(res, statusCode, message, data);
-};
-
-export const sendError = (
-  res: Response,
-  statusCode: number,
-  message: string,
-  error?: any
-): Response => {
+}
+export function sendError(res: Response, statusCode: number, message: string, error?: string): Response {
   return sendResponse(res, statusCode, message, undefined, error);
-};
+}

@@ -1,47 +1,48 @@
-import express, { Express, Request, Response } from 'express';
+import express, { Request, Response } from 'express';
+import { randomUUID } from 'node:crypto';
 import cors from 'cors';
 import helmet from 'helmet';
 import routes from './routes';
+import { env } from './config/env';
+import { sequelize } from './infrastructure/database/sequelize';
 import { errorMiddleware } from './shared/middlewares/error.middleware';
-import { logger } from './shared/utils/logger';
 
-const app: Express = express();
-
-// Middlewares
-app.use(helmet());
-app.use(
-  cors({
-    origin: process.env.CORS_ORIGIN || '*',
-    credentials: true,
-  })
-);
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-
-// Logging middleware
-app.use((req: Request, res: Response, next) => {
-  logger.info(`${req.method} ${req.path}`);
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', env.TRUST_PROXY);
+app.use((_req, res, next) => {
+  const requestId = randomUUID();
+  res.locals.requestId = requestId;
+  res.setHeader('X-Request-ID', requestId);
   next();
 });
+app.use(helmet());
+const allowedOrigins = new Set<string>(env.CORS_ORIGINS);
+app.use(cors({
+  origin: (origin, cb) => cb(null, !origin || allowedOrigins.has(origin)),
+  credentials: true,
+  methods: ['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Authorization', 'Content-Type', 'Accept', 'X-Request-ID'],
+  maxAge: 600,
+}));
+app.use(express.json({ limit: '32kb' }));
+app.use(express.urlencoded({ extended: false, limit: '32kb' }));
+app.use('/api/v1/auth', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 
-// Health check route
-app.get('/health', (req: Request, res: Response) => {
+app.get('/health', (_req: Request, res: Response) => {
   res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
 });
-
-// API routes
-app.use('/api/v1', routes);
-
-// 404 handler
-app.use((req: Request, res: Response) => {
-  res.status(404).json({
-    success: false,
-    statusCode: 404,
-    message: 'Route not found',
-  });
+app.get('/ready', async (_req: Request, res: Response) => {
+  try {
+    await sequelize.authenticate();
+    res.status(200).json({ status: 'ready' });
+  } catch {
+    res.status(503).json({ status: 'unavailable' });
+  }
 });
-
-// Error handler (must be last)
+app.use('/api/v1', routes);
+app.use((_req: Request, res: Response) => {
+  res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Route not found.' });
+});
 app.use(errorMiddleware);
-
 export default app;

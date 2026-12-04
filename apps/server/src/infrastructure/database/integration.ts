@@ -8,6 +8,8 @@ import { subscriptionService } from '../../features/subscriptions/subscription.s
 import { customerService } from '../../features/customers/customer.service';
 import { deliveryService, resetDeliveredMeal, getAssignedDeliveriesForDriver } from '../../features/deliveries/delivery.service';
 import { adminService } from '../../features/admin/admin.service';
+import { bufferService } from '../../features/subscriptions/buffer.service';
+import { addBusinessDays, businessDate, businessDateTime } from '../../shared/utils/business-time';
 
 async function test() {
   if (process.env.CI !== 'true') throw new Error('Integration tests require isolated CI database');
@@ -22,6 +24,10 @@ async function test() {
   assert.ok(rotated.access_token);
   await assert.rejects(() => authService.rotateRefreshToken(login.tokens.refresh_token), /TOKEN_REUSED/);
   await authService.logout(registered.user.id, rotated.refresh_token);
+  await assert.rejects(() => authService.rotateRefreshToken(rotated.refresh_token), /TOKEN_REUSED/);
+  const logoutEverywhere = await authService.loginWithPassword('9999900001', 'Customer@123');
+  await authService.logoutAll(registered.user.id);
+  await assert.rejects(() => authService.rotateRefreshToken(logoutEverywhere.tokens.refresh_token), /TOKEN_REUSED/);
 
   const admin = await db.users.create({ data: {
     phone: '9999900002', role: 'ADMIN', password_hash: 'not-used', is_active: true,
@@ -31,6 +37,12 @@ async function test() {
     first_name: 'Test', last_name: 'Driver',
   }, admin.id);
   assert.equal(driver.role, 'DELIVERY_BOY');
+  const temp = await authService.loginWithPassword('9999900003', 'Driver@123');
+  assert.equal(temp.force_password_change, true);
+  await authService.changePassword(driver.id, 'Driver@123', 'DriverNew@123');
+  await assert.rejects(() => authService.rotateRefreshToken(temp.tokens.refresh_token), /TOKEN_REUSED/);
+  await assert.rejects(() => authService.loginWithPassword('9999900003', 'Driver@123'), /INVALID_CREDENTIALS/);
+  assert.equal((await authService.loginWithPassword('9999900003', 'DriverNew@123')).force_password_change, false);
   assert.equal((await userService.getProfile(driver.id)).phone, '9999900003');
   await userService.updateUserStatus(driver.id, false, admin.id);
   assert.equal((await userService.getProfile(driver.id)).is_active, false);
@@ -47,13 +59,11 @@ async function test() {
     user_id: registered.user.id, address_line_1: 'CI Test Street', city: 'Jaipur',
     pincode: '302001', is_active: true,
   } });
-  const tomorrow = new Date();
-  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
-  tomorrow.setUTCHours(0, 0, 0, 0);
-  const end = new Date(tomorrow);
-  end.setUTCDate(end.getUTCDate() + 5);
-  const date = tomorrow.toISOString().slice(0, 10);
-  const endDate = end.toISOString().slice(0, 10);
+  assert.equal(businessDate(new Date('2026-12-03T19:00:00.000Z')), '2026-12-04');
+  assert.equal(businessDateTime('2026-12-04', 10).toISOString(), '2026-12-04T04:30:00.000Z');
+  const date = addBusinessDays(businessDate(), 1);
+  const endDate = addBusinessDays(date, 5);
+  const tomorrow = new Date(date + 'T00:00:00.000Z');
 
   const subscription = await subscriptionService.subscribeUser({
     userId: registered.user.id, planConfigId: plan.id,
@@ -65,11 +75,24 @@ async function test() {
     deliveryAddressId: address.id, startDate: date, endDate,
   }), /OVERLAPPING_SUBSCRIPTION/);
 
+  const other = await authService.register('9999900004', 'Another@123', 'Another', 'Customer');
+  const otherAddress = await db.delivery_addresses.create({ data: {
+    user_id: other.user.id, address_line_1: 'Parallel Tests', city: 'Jaipur',
+    pincode: '302001', is_active: true,
+  } });
+  const concurrent = await Promise.allSettled([0, 1].map(() => subscriptionService.subscribeUser({
+    userId: other.user.id, planConfigId: plan.id, deliveryAddressId: otherAddress.id,
+    startDate: date, endDate,
+  })));
+  assert.equal(concurrent.filter(entry => entry.status === 'fulfilled').length, 1, 'Only one parallel subscription should succeed');
+  assert.equal(concurrent.filter(entry => entry.status === 'rejected').length, 1, 'Overlapping duplicate should fail');
+
+
   const dashboard = await customerService.getDashboard(registered.user.id);
   assert.equal(dashboard.subscription?.id, subscription.id);
   assert.ok(dashboard.wallet);
   const created = await deliveryService.generateDeliveriesForSlot(date, 'LUNCH');
-  assert.equal(created.generatedCount, 1, JSON.stringify(created.errors));
+  assert.equal(created.generatedCount, 2, JSON.stringify(created.errors));
   const duplicate = await deliveryService.generateDeliveriesForSlot(date, 'LUNCH');
   assert.equal(duplicate.generatedCount, 0);
   const deliveries = await db.deliveries.findMany({ where: { subscription_id: subscription.id } });
@@ -81,7 +104,7 @@ async function test() {
   assert.equal(pool.skip_balance, 1);
 
   const second = await deliveryService.generateDeliveriesForSlot(date, 'DINNER');
-  assert.equal(second.generatedCount, 1, JSON.stringify(second.errors));
+  assert.equal(second.generatedCount, 2, JSON.stringify(second.errors));
   const meal = await db.deliveries.findFirst({
     where: { subscription_id: subscription.id, slot: 'DINNER' },
   });
@@ -102,10 +125,54 @@ async function test() {
   assert.equal(Number((await db.subscription_wallets.findUnique({ where: { id: wallet.id } })).balance), 100);
   assert.equal(await db.wallet_transactions.count({ where: { subscription_wallet_id: wallet.id } }), 2);
 
+  // Same delivery cannot be charged twice, even when both requests run concurrently.
+  const secondBox = await db.tiffin_boxes.create({ data: { qr_code: 'CI_TEST_BOX_2', status: 'IN_KITCHEN' } });
+  const duplicateHandover = await Promise.allSettled([0, 1].map(() =>
+    deliveryService.markDelivered(meal.id, driver.id, secondBox.id, null, 26.91, 75.78)));
+  assert.equal(duplicateHandover.filter(entry => entry.status === 'fulfilled').length, 1);
+  assert.equal(Number((await db.subscription_wallets.findUnique({ where: { id: wallet.id } })).balance), 50);
+  assert.equal(await db.wallet_transactions.count({ where: { subscription_wallet_id: wallet.id } }), 3);
+  await resetDeliveredMeal(meal.id);
+
+  const next = new Date(tomorrow);
+  next.setUTCDate(next.getUTCDate() + 1);
+  const nextDate = next.toISOString().slice(0, 10);
+  await deliveryService.generateDeliveriesForSlot(nextDate, 'LUNCH');
+  await deliveryService.generateDeliveriesForSlot(nextDate, 'DINNER');
+  const later = await db.deliveries.findMany({ where: { subscription_id: subscription.id, delivery_date: nextDate } });
+  assert.equal(later.length, 2);
+  for (const delivery of later) await db.deliveries.update({ where: { id: delivery.id }, data: { driver_id: driver.id } });
+  const [a, b] = await Promise.all([
+    db.tiffin_boxes.create({ data: { qr_code: 'CI_TEST_BOX_3', status: 'IN_KITCHEN' } }),
+    db.tiffin_boxes.create({ data: { qr_code: 'CI_TEST_BOX_4', status: 'IN_KITCHEN' } }),
+  ]);
+  await db.subscription_wallets.update({ where: { id: wallet.id }, data: { balance: 50 } });
+  const competing = await Promise.allSettled([
+    deliveryService.markDelivered(later[0].id, driver.id, a.id, null, 26.91, 75.78),
+    deliveryService.markDelivered(later[1].id, driver.id, b.id, null, 26.91, 75.78),
+  ]);
+  assert.equal(competing.filter(entry => entry.status === 'fulfilled').length, 1, 'Only one meal should charge final wallet balance');
+  assert.equal(competing.filter(entry => entry.status === 'rejected').length, 1);
+  assert.equal(Number((await db.subscription_wallets.findUnique({ where: { id: wallet.id } })).balance), 0);
+
+  // Buffer transitions are idempotent and must not duplicate their audits.
+  const past = new Date(tomorrow);
+  past.setUTCDate(past.getUTCDate() - 2);
+  await db.subscriptions.update({ where: { id: subscription.id }, data: {
+    end_date: past.toISOString().slice(0, 10), status: 'ACTIVE',
+  } });
+  assert.equal(await bufferService.processBufferTransitions(), 1);
+  assert.equal(await bufferService.processBufferTransitions(), 0);
+  await db.subscriptions.update({ where: { id: subscription.id }, data: {
+    buffer_expiry_date: past.toISOString().slice(0, 10),
+  } });
+  assert.equal(await bufferService.processBufferExpirations(), 1);
+  assert.equal(await bufferService.processBufferExpirations(), 0);
+
   const stats = await adminService.getDashboardStats();
   assert.ok(stats.total_users >= 1);
   const listing = await adminService.getSubscriptions(1, 10);
   assert.ok(listing.total >= 1);
-  console.log('PASS: auth, token rotation, admin audit, plans, subscriptions, delivery, wallet, reversal, dashboard');
+  console.log('PASS: auth, session revocation, password reset, audited admin actions, concurrent subscriptions, delivery concurrency, wallets, buffer transitions');
 }
 test().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => sequelize.close());

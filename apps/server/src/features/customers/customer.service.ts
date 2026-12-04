@@ -1,4 +1,5 @@
 import { customerRepository as db } from './customer.repository';
+import { businessDate } from '../../shared/utils/business-time';
 
 export const customerService = {
 
@@ -13,13 +14,10 @@ export const customerService = {
 
     if (!subscription) return null;
 
-    const dateObj = new Date(date);
-    dateObj.setHours(0, 0, 0, 0);
-
     const delivery = await db.deliveries.findFirst({
       where: {
         subscription_id: subscription.id,
-        delivery_date: dateObj,
+        delivery_date: date,
         slot: slot,
       },
       include: {
@@ -36,10 +34,7 @@ export const customerService = {
   },
 
   getDashboard: async (customerId: string) => {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayEnd = new Date();
-    todayEnd.setHours(23, 59, 59, 999);
+    const today = businessDate();
 
     const subscription = await db.subscriptions.findFirst({
       where: {
@@ -67,7 +62,7 @@ export const customerService = {
     const todayDeliveries = await db.deliveries.findMany({
       where: {
         subscription_id: subscription.id,
-        delivery_date: { gte: todayStart, lte: todayEnd },
+        delivery_date: today,
       },
       orderBy: { slot: 'asc' },
     });
@@ -75,7 +70,7 @@ export const customerService = {
     const upcomingDeliveries = await db.deliveries.findMany({
       where: {
         subscription_id: subscription.id,
-        delivery_date: { gt: todayEnd },
+        delivery_date: { gt: today },
       },
       orderBy: { delivery_date: 'asc' },
       take: 5,
